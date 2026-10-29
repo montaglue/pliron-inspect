@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { profileFlamegraph } from "../api/client";
 import type { FlameGraph, FlameNode } from "../api/protocol";
 import { compact, percent } from "../profile";
+import { useWheel, wheelZoom, zoomAt, type Extent } from "./wheelZoom";
 
 type FlameGraphViewProps = {
   tracePath: string;
@@ -16,12 +17,15 @@ type FlameGraphViewProps = {
   onShowInText: (line: number) => void;
 };
 
-/** A box as laid out: its row and its horizontal span (0..1). */
+/** A box as laid out: its row and its horizontal span (0..1 of the zoomed box). */
 type Box = { node: FlameNode; path: string[]; depth: number; x: number; width: number };
 
 const ROW = 22;
 /** Boxes narrower than this many pixels are not drawn. */
 const MIN_WIDTH = 0.5;
+/** The narrowest window scrolling zooms to, as a share of the zoomed box. */
+const MIN_SPAN = 1e-6;
+const WHOLE: Extent = { from: 0, to: 1 };
 
 /** What a pass's own code is, by the pass a decision slice is named after. */
 const DECISION_LABELS: Record<string, string> = {
@@ -39,20 +43,39 @@ export function FlameGraphView({ tracePath, step, irId, profiled, snapshot, onSh
   const [partial, setPartial] = useState<string | null>(null);
   /** The zoomed box, by the names on its path from the root. */
   const [focusPath, setFocusPath] = useState<string[]>([]);
+  /** The visible part of the zoomed box, scrolled into by scrolling sideways. */
+  const [view, setView] = useState<Extent>(WHOLE);
   const [selected, setSelected] = useState<Box | null>(null);
   const [hovered, setHovered] = useState<{ box: Box; x: number; y: number } | null>(null);
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const boxesRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
+  const drag = useRef<{ x: number; view: Extent; moved: boolean } | null>(null);
+  /** Whether the last press dragged, so its click does not zoom to a box. */
+  const dragged = useRef(false);
 
   useLayoutEffect(() => {
     const element = containerRef.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
     observer.observe(element);
-    setWidth(element.clientWidth);
     return () => observer.disconnect();
   }, []);
+
+  /** How far across the boxes (0..1) the pointer is. */
+  const across = (clientX: number) => {
+    const rect = boxesRef.current?.getBoundingClientRect();
+    return rect && rect.width > 0 ? (clientX - rect.left) / rect.width : 0.5;
+  };
+
+  // Scrolling sideways zooms at the cursor; up and down still scrolls.
+  useWheel(containerRef, (event) => {
+    const factor = wheelZoom(event, false);
+    if (!graph || factor === null) return;
+    event.preventDefault();
+    setView((current) => zoomAt(current, across(event.clientX), factor, MIN_SPAN, 1));
+  });
 
   useEffect(() => {
     if (!profiled) {
@@ -112,8 +135,9 @@ export function FlameGraphView({ tracePath, step, irId, profiled, snapshot, onSh
     // The chain above the focus: full width, one row each.
     focus.ancestors.forEach((node, depth) => out.push({ node, path: focus.path.slice(0, depth), depth, x: 0, width: 1 }));
     const top = focus.ancestors.length;
+    const pixels = width / (view.to - view.from);
     const lay = (node: FlameNode, path: string[], depth: number, x: number, span: number) => {
-      if (span * width < MIN_WIDTH) return;
+      if (span * pixels < MIN_WIDTH || x + span <= view.from || x >= view.to) return;
       out.push({ node, path, depth, x, width: span });
       let at = x;
       for (const child of node.children ?? []) {
@@ -124,7 +148,7 @@ export function FlameGraphView({ tracePath, step, irId, profiled, snapshot, onSh
     };
     lay(focus.node, focus.path, top, 0, 1);
     return out;
-  }, [focus, width]);
+  }, [focus, width, view]);
 
   const needle = query.trim().toLowerCase();
   const matches = (node: FlameNode) =>
@@ -143,8 +167,36 @@ export function FlameGraphView({ tracePath, step, irId, profiled, snapshot, onSh
   const rows = boxes.reduce((max, box) => Math.max(max, box.depth + 1), 0);
 
   const zoomTo = (box: Box) => {
+    if (dragged.current) return;
     setSelected(box);
-    if (box.node.children?.length) setFocusPath(box.path);
+    if (box.node.children?.length) {
+      setFocusPath(box.path);
+      setView(WHOLE);
+    }
+  };
+
+  const onMouseDown = (event: React.MouseEvent) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    drag.current = { x: event.clientX, view, moved: false };
+    dragged.current = false;
+  };
+
+  const onMouseMove = (event: React.MouseEvent) => {
+    const current = drag.current;
+    if (!current) return;
+    const dx = across(event.clientX) - across(current.x);
+    if (Math.abs(event.clientX - current.x) > 3) current.moved = true;
+    if (!current.moved) return;
+    const span = current.view.to - current.view.from;
+    const from = Math.max(0, Math.min(current.view.from - dx * span, 1 - span));
+    setView({ from, to: from + span });
+    setHovered(null);
+  };
+
+  const endDrag = () => {
+    dragged.current = drag.current?.moved ?? false;
+    drag.current = null;
   };
 
   return (
@@ -165,16 +217,37 @@ export function FlameGraphView({ tracePath, step, irId, profiled, snapshot, onSh
             {compact(matchedCycles)} · {percent(matchedCycles, focusCycles)} of the zoomed box
           </span>
         ) : null}
-        <button type="button" onClick={() => setFocusPath([])} disabled={focusPath.length === 0}>
+        <button
+          type="button"
+          onClick={() => {
+            setFocusPath([]);
+            setView(WHOLE);
+          }}
+          disabled={focusPath.length === 0 && view.from === 0 && view.to === 1}
+        >
           Reset zoom
         </button>
       </div>
       {partial ? <div className="flame-note">{partial}</div> : null}
-      <div className="flame-canvas" ref={containerRef} onMouseLeave={() => setHovered(null)}>
+      <div
+        className="flame-canvas"
+        ref={containerRef}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={endDrag}
+        onMouseLeave={() => {
+          endDrag();
+          setHovered(null);
+        }}
+      >
         {message ? <div className="flame-message">{message}</div> : null}
-        <div className="flame-boxes" style={{ height: rows * ROW }}>
+        <div className="flame-boxes" ref={boxesRef} style={{ height: rows * ROW }}>
           {boxes.map((box) => {
-            const pixels = box.width * width;
+            // On screen, the part of the box inside the window.
+            const span = view.to - view.from;
+            const left = Math.max(0, (box.x - view.from) / span);
+            const right = Math.min(1, (box.x + box.width - view.from) / span);
+            const pixels = (right - left) * width;
             const dim = needle !== "" && !matches(box.node);
             const isSelected = selected?.node === box.node;
             return (
@@ -182,14 +255,14 @@ export function FlameGraphView({ tracePath, step, irId, profiled, snapshot, onSh
                 key={`${box.depth}:${box.path.join("/")}:${box.x}`}
                 className={`flame-box kind-${box.node.kind}${dim ? " dim" : ""}${isSelected ? " selected" : ""}`}
                 style={{
-                  left: `${box.x * 100}%`,
-                  width: `${box.width * 100}%`,
+                  left: `${left * 100}%`,
+                  width: `${(right - left) * 100}%`,
                   top: box.depth * ROW,
                   background: color(box.node, focusCycles)
                 }}
                 onClick={() => zoomTo(box)}
                 onDoubleClick={() => box.node.line && onShowInText(box.node.line)}
-                onMouseMove={(event) => setHovered({ box, x: event.clientX, y: event.clientY })}
+                onMouseMove={(event) => !drag.current?.moved && setHovered({ box, x: event.clientX, y: event.clientY })}
               >
                 {pixels > 36 ? <span>{label(box.node)}</span> : null}
               </div>
@@ -214,7 +287,7 @@ export function FlameGraphView({ tracePath, step, irId, profiled, snapshot, onSh
             ) : null}
           </>
         ) : (
-          <span className="flame-hint">Click a box to zoom in; double-click, or select and use Show in Text, to see its IR.</span>
+          <span className="flame-hint">Scroll sideways to zoom at the cursor, drag to pan, click a box to zoom to it; double-click, or select and use Show in Text, to see its IR.</span>
         )}
       </div>
     </section>

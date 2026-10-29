@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { addIr, profileTimeline } from "../api/client";
 import type { Timeline, TraceSnapshot } from "../api/protocol";
 import { compact } from "../profile";
+import { useWheel, wheelZoom, zoomAt } from "./wheelZoom";
 
 type TimelineViewProps = {
   tracePath: string;
@@ -38,9 +39,10 @@ export function TimelineView({ tracePath, snapshots, summary, profiled, onShowIn
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (!box) return;
-    const observer = new ResizeObserver(() => setSize({ width: box.clientWidth, height: box.clientHeight }));
+    const observer = new ResizeObserver(([entry]) =>
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height })
+    );
     observer.observe(box);
-    setSize({ width: box.clientWidth, height: box.clientHeight });
     return () => observer.disconnect();
   }, []);
 
@@ -124,7 +126,7 @@ export function TimelineView({ tracePath, snapshots, summary, profiled, onShowIn
       g.moveTo(x, RULER - 6);
       g.lineTo(x, height);
       g.stroke();
-      g.fillText(formatTime(t), x + 3, RULER / 2);
+      g.fillText(formatAt(t, step), x + 3, RULER / 2);
     }
 
     const { start, end, place } = timeline.zones;
@@ -188,7 +190,7 @@ export function TimelineView({ tracePath, snapshots, summary, profiled, onShowIn
     [timeline, view, lanes, size.width]
   );
 
-  const local = (event: React.MouseEvent | React.WheelEvent) => {
+  const local = (event: { clientX: number; clientY: number }) => {
     const rect = canvasRef.current!.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   };
@@ -201,17 +203,13 @@ export function TimelineView({ tracePath, snapshots, summary, profiled, onShowIn
     setView({ from: Math.max(0, from - pad), to: Math.min(timeline.duration, to + pad) });
   };
 
-  const onWheel = (event: React.WheelEvent) => {
-    if (!timeline || !view) return;
-    const { x } = local(event);
-    const span = view.to - view.from;
-    const at = view.from + (x / size.width) * span;
-    const factor = Math.exp(event.deltaY * 0.0015);
-    const next = Math.min(timeline.duration, Math.max(1000, span * factor));
-    let from = at - (x / size.width) * next;
-    from = Math.max(0, Math.min(from, timeline.duration - next));
-    setView({ from, to: from + next });
-  };
+  // Scrolling either way zooms at the cursor, down to a microsecond.
+  useWheel(canvasRef, (event) => {
+    const factor = wheelZoom(event, true);
+    if (!timeline || !view || factor === null) return;
+    event.preventDefault();
+    setView(zoomAt(view, local(event).x / size.width, factor, 1000, timeline.duration));
+  });
 
   const onMouseDown = (event: React.MouseEvent) => {
     if (!view) return;
@@ -265,7 +263,8 @@ export function TimelineView({ tracePath, snapshots, summary, profiled, onShowIn
         </div>
         {view && timeline ? (
           <span className="flame-hint">
-            {formatTime(view.from)} – {formatTime(view.to)}
+            {formatAt(view.from, (view.to - view.from) / 10)} – {formatAt(view.to, (view.to - view.from) / 10)} ·{" "}
+            {formatTime(view.to - view.from)}
           </span>
         ) : null}
         <button
@@ -287,7 +286,6 @@ export function TimelineView({ tracePath, snapshots, summary, profiled, onShowIn
         {message ? <div className="flame-message">{message}</div> : null}
         <canvas
           ref={canvasRef}
-          onWheel={onWheel}
           onMouseDown={onMouseDown}
           onMouseMove={onMouseMove}
           onMouseUp={onMouseUp}
@@ -309,7 +307,7 @@ export function TimelineView({ tracePath, snapshots, summary, profiled, onShowIn
                     {((100 * zone.samples) / timeline.samples).toFixed(1)}% of the run
                   </div>
                   <div className="flame-tooltip-kind">
-                    {zone.place.kind} · from {formatTime(zone.start)}
+                    {zone.place.kind} · from {formatAt(zone.start, zone.duration / 10)}
                     {zone.place.line ? ` · line ${zone.place.line}` : ""}
                   </div>
                 </>
@@ -327,7 +325,7 @@ export function TimelineView({ tracePath, snapshots, summary, profiled, onShowIn
                 <span className={`flame-kind kind-${zone.place.kind}`}>{zone.place.kind}</span>
                 <span className="flame-details-name">{zone.place.name}</span>
                 <span>
-                  {formatTime(zone.duration)} from {formatTime(zone.start)} · {compact(zone.samples)} samples
+                  {formatTime(zone.duration)} from {formatAt(zone.start, zone.duration / 10)} · {compact(zone.samples)} samples
                 </span>
                 <button type="button" onClick={() => zoomTo(selected)}>
                   Zoom to it
@@ -341,7 +339,7 @@ export function TimelineView({ tracePath, snapshots, summary, profiled, onShowIn
             );
           })()
         ) : (
-          <span className="flame-hint">Wheel to zoom at the cursor, drag to pan, click a zone to select it, double-click to zoom to it.</span>
+          <span className="flame-hint">Scroll sideways or up and down to zoom at the cursor, drag to pan, click a zone to select it, double-click to zoom to it.</span>
         )}
       </div>
     </section>
@@ -361,6 +359,12 @@ function formatTime(ns: number) {
   if (ns >= 1e6) return `${(ns / 1e6).toFixed(ns >= 1e8 ? 0 : 2)} ms`;
   if (ns >= 1e3) return `${(ns / 1e3).toFixed(ns >= 1e5 ? 0 : 1)} µs`;
   return `${Math.round(ns)} ns`;
+}
+
+/** A time in the run, in seconds to the digit a `resolution` (ns) apart needs. */
+function formatAt(ns: number, resolution: number) {
+  const digits = Math.min(9, Math.max(0, Math.ceil(-Math.log10(Math.max(resolution, 1) / 1e9))));
+  return `${(ns / 1e9).toFixed(digits)} s`;
 }
 
 /** By kind, a shade per place, so neighbouring zones of different places differ. */
