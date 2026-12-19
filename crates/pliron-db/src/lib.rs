@@ -4,6 +4,7 @@
 //! individual records, preserving the model's snapshot-local, zero-based IDs.
 //! Source lines and columns are one-based. See `docs/pliron-db.md` in the repository.
 
+pub mod artifact;
 mod graph;
 mod import;
 pub mod model;

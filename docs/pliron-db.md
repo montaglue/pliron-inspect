@@ -184,3 +184,27 @@ Pure Rust AArch64 module occupied about 79 MiB before compaction and
 position per line and no edges or spans peaked at 13,580 KiB on import
 and 3,804 KiB reading line 499,999 in a fresh process. These observations
 exclude dialect parsing and model generation.
+
+## Compiler artifacts
+
+A compiler can publish an ordinary snapshot database with two additional
+tables. The compilation manifest records a fresh build ID, target, compiler
+configuration, image names and SHA-256 digests. Its pass list preserves
+execution order, host or device side, pass name, snapshot ID and printed IR
+digest. A repeated pass and a reused snapshot are separate concepts.
+Device metadata includes the SM architecture, entry points, original PTX
+snapshot and digest. The optional PTX line map is compressed separately.
+
+Call `Database::finish_compilation` once after importing the snapshots.
+Pass sorted, nonoverlapping, half-open byte ranges relative to each machine
+function. They point to operation IDs and one-based positions in the last
+host snapshot. The writer validates references and writes the manifest and
+compressed per-symbol ranges in one transaction. Close the database before
+renaming it over the previous file on the same filesystem.
+
+`artifact::Artifact::open` returns `None` for an ordinary snapshot archive.
+An artifact reader keeps a read transaction alive so a replacement cannot
+mix the previous manifest with new snapshots. Read summaries, individual
+snapshots, machine ranges by symbol, or the PTX line map on demand. A new
+open sees the replacement. This optional manifest has its own revision
+and leaves the snapshot format unchanged.
