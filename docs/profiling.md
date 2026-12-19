@@ -26,8 +26,9 @@ Alternatively, open the compilation in the desktop app, click **Attach
 recording**, select a recording and then its executable. The picker recognizes
 `.data`, `.stat`, `.ebpf`, `.heaptrack`, `.gz`, `.zst`, `.ncu-rep` and
 Nsight raw-page `.csv`. For an explicit CPU
-machine code map, use the CLI with `--map` before opening the app. Only one
-process can write the library at a time. Both commands accept `--library DIR`.
+machine code map, use the CLI with `--map` before opening the app. Both
+commands accept `--library DIR`. Listing and analyzing a compilation read
+its IR directly. Attaching a run creates the recording directory on demand.
 
 The newest run opens first. Click the run button to cycle through recordings
 and the original compilation. Click the metric to change the gutter, CFG and

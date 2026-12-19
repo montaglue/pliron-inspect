@@ -29,7 +29,7 @@ use pliron_inspect::render::cfg;
 struct Args {
     /// A .plir, .ptx, .crt, .pldb, project, or trace folder
     path: Option<PathBuf>,
-    /// Storage directory for imported IR, pass manifests and profiles
+    /// Storage directory for recordings and computed profiles
     #[arg(long)]
     library: Option<PathBuf>,
     /// Trusted pliron-lsp dialect project to build and run
@@ -372,12 +372,8 @@ impl Inspector {
             "Opening artifacts…",
             cx,
             move |lib| {
-                let archive = lib
-                    .versions
-                    .iter()
-                    .any(|v| v.archive.as_ref() == Some(&path));
                 let modified = path.metadata()?.modified().ok();
-                let build = if path.is_dir() && !archive {
+                let build = if path.is_dir() {
                     lib.discover(&path.canonicalize()?)?;
                     None
                 } else {

@@ -249,6 +249,9 @@ fn reopens_independent_runs_and_rejects_invalid_recordings() -> Result<()> {
         .is_err()
     );
     fs::remove_file(raw)?;
+    let root = tmp.path().join("lib");
+    assert!(!root.join("ir.pldb").exists());
+    let mut lib = Library::open(root)?;
     let loaded = lib.load(&trace)?;
     assert_eq!(loaded.runs.len(), 2);
     assert!(
@@ -511,6 +514,7 @@ fn cargo_artifact_keeps_host_device_and_recordings_separate() -> Result<()> {
     assert!(lib.versions.iter().any(|v| v.source == path));
     let build = lib.load(&path)?;
     assert_eq!(build.steps.len(), 4);
+    assert!(!root.join("library").exists());
     assert_eq!(build.steps[0].label, "encode");
     assert_eq!(build.analysis_step(), 0);
     assert_eq!(build.previous_step(1), None);
@@ -555,5 +559,7 @@ fn cargo_artifact_keeps_host_device_and_recordings_separate() -> Result<()> {
     assert_ne!(second.runs_dir, build.runs_dir);
     assert_eq!(build.artifact.as_ref().unwrap().compilation.id, "first");
     assert_eq!(second.artifact.as_ref().unwrap().compilation.id, "second");
+    assert!(!root.join("library").exists());
+    assert_eq!(lib.versions.iter().filter(|v| v.source == path).count(), 1);
     Ok(())
 }

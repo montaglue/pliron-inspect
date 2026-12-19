@@ -210,11 +210,11 @@ inspector control the database reads and apply the same Rust history
 analysis as the server. Zed's editor is a separate dependency and is outside
 the first implementation.
 
-The first catalog uses local manifests and per-pass files alongside one
-pliron-db store. Input digests identify imports and source digests identify
-shared snapshots. A worker serializes expensive operations and a generation
-number keeps old results from replacing the current selection. Each of the
-eight views is available individually. The shared high-level and graph
+The inspector reads each compiler database directly and uses its SHA-256
+digest to find recordings. Text imports share identical snapshots within
+the open trace and release their temporary storage when the build closes.
+A worker serializes expensive operations and a generation number keeps old
+results from replacing the current selection. The shared high-level and graph
 analyses still materialize a selected model. The web client keeps its
 existing loading path.
 

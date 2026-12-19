@@ -21,8 +21,6 @@ use sha2::{Digest, Sha256};
 pub struct Library {
     pub(crate) report_cache: crate::report::Cache,
     root: PathBuf,
-    db: Database,
-    known: HashMap<String, u64>,
     pub versions: Vec<Version>,
 }
 
@@ -32,41 +30,38 @@ pub struct Version {
     pub name: String,
     pub modified: SystemTime,
     pub detail: String,
-    pub archive: Option<PathBuf>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+// Only text inputs need a scratch database. Drop the writer before removing
+// its directory. Cloned builds share the same snapshots and semantic indexes.
+struct TextImport {
+    db: Database,
+    dir: tempfile::TempDir,
+}
+
+#[derive(Clone)]
 pub struct Build {
     pub source: PathBuf,
     pub name: String,
     pub target: String,
     pub steps: Vec<Step>,
     pub measured: Option<usize>,
-    #[serde(skip)]
-    dir: Option<PathBuf>,
-    #[serde(skip)]
+    text: Option<Arc<TextImport>>,
     pub(crate) runs_dir: PathBuf,
-    #[serde(skip)]
     pub compilation_sha256: String,
-    #[serde(skip)]
     pub artifact: Option<Arc<Artifact>>,
-    #[serde(skip)]
     pub runs: Vec<crate::Run>,
-    #[serde(skip)]
     pub selected_run: Option<usize>,
-    #[serde(skip)]
     pub metric: String,
-    #[serde(skip)]
     legacy: (Option<usize>, Vec<bool>),
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct Step {
     pub label: String,
     pub id: u64,
     pub lines: u32,
     pub profiled: bool,
-    digest: String,
 }
 
 #[derive(Deserialize)]
@@ -145,54 +140,16 @@ fn subdirs(path: &Path) -> Result<Vec<PathBuf>> {
 
 impl Library {
     pub fn open(root: PathBuf) -> Result<Self> {
-        fs::create_dir_all(&root)?;
-        let db = Database::open(root.join("ir.pldb"))?;
-        let mut library = Self {
+        // Reading a compilation never needs a writable library. The first
+        // recording attachment creates the target directory.
+        if root.try_exists()? {
+            ensure!(root.is_dir(), "Not a library directory: {}", root.display());
+        }
+        Ok(Self {
             report_cache: Default::default(),
             root,
-            db,
-            known: HashMap::new(),
             versions: vec![],
-        };
-        for item in fs::read_dir(&library.root)? {
-            let path = item?.path();
-            if path.join("build.json").is_file() && filename(&path).starts_with("build-") {
-                library.register(&path)?;
-            }
-        }
-        library.sort();
-        Ok(library)
-    }
-
-    fn register(&mut self, dir: &Path) -> Result<()> {
-        let path = dir.join("build.json");
-        let build: Build = read(&path).with_context(|| path.display().to_string())?;
-        for step in &build.steps {
-            self.known.insert(step.digest.clone(), step.id);
-        }
-
-        self.versions.push(Version {
-            source: build.source,
-            name: build.name,
-            modified: modified(&path),
-            detail: format!(
-                "{} {}   {}   {}",
-                build.steps.len(),
-                if build.steps.len() == 1 {
-                    "snapshot"
-                } else {
-                    "snapshots"
-                },
-                build.target,
-                if build.measured.is_some() {
-                    "timeline"
-                } else {
-                    ""
-                }
-            ),
-            archive: Some(dir.into()),
-        });
-        Ok(())
+        })
     }
 
     fn sort(&mut self) {
@@ -240,14 +197,7 @@ impl Library {
         }
         dirs.sort();
         dirs.dedup();
-        self.versions.retain(|v| v.archive.is_some());
-        // Versions are newest first, including when several builds have the same path.
-        let saved: HashMap<_, _> = self
-            .versions
-            .iter()
-            .rev()
-            .map(|v| (v.source.clone(), v.modified))
-            .collect();
+        self.versions.clear();
         for dir in dirs {
             for item in fs::read_dir(&dir)? {
                 let source = item?.path();
@@ -256,7 +206,6 @@ impl Library {
                         source.extension().and_then(|x| x.to_str()),
                         Some("crt" | "plir" | "pldb" | "ptx")
                     )
-                    && saved.get(&source).is_none_or(|t| *t < modified(&source))
                 {
                     self.versions.push(Version {
                         modified: modified(&source),
@@ -267,7 +216,6 @@ impl Library {
                         },
                         detail: "Open to inspect".into(),
                         source,
-                        archive: None,
                     });
                 }
             }
@@ -278,9 +226,12 @@ impl Library {
 
     pub fn load(&mut self, path: &Path) -> Result<Build> {
         let mut build = self.load_input(path)?;
-        if let Some(dir) = &build.dir {
-            build.runs_dir = dir.join("runs");
-            build.compilation_sha256 = filename(dir).trim_start_matches("build-").to_owned();
+        if build.text.is_some() {
+            // Retain the existing location for recordings of textual inputs.
+            build.runs_dir = self
+                .root
+                .join(format!("build-{}", build.compilation_sha256))
+                .join("runs");
         } else {
             build.compilation_sha256 = crate::file_digest(&build.source)?;
             if let Some(artifact) = &build.artifact {
@@ -314,18 +265,27 @@ impl Library {
             build.runs.sort_by_key(|run| modified(&run.dir));
         }
         build.select_run(build.runs.len().checked_sub(1));
+        self.versions.retain(|v| v.source != build.source);
+        self.versions.push(Version {
+            source: build.source.clone(),
+            name: build.name.clone(),
+            modified: modified(&build.source),
+            detail: format!(
+                "{} {}   {}",
+                build.steps.len(),
+                if build.steps.len() == 1 {
+                    "step"
+                } else {
+                    "steps"
+                },
+                build.target,
+            ),
+        });
+        self.sort();
         Ok(build)
     }
 
-    fn load_input(&mut self, path: &Path) -> Result<Build> {
-        if path.is_dir()
-            && self
-                .versions
-                .iter()
-                .any(|v| v.archive.as_deref() == Some(path))
-        {
-            return Build::archived(path);
-        }
+    fn load_input(&self, path: &Path) -> Result<Build> {
         let path = path
             .canonicalize()
             .with_context(|| path.display().to_string())?;
@@ -347,7 +307,6 @@ impl Library {
                             id: pass.snapshot,
                             lines: artifact.summary(SnapshotId(pass.snapshot))?.lines,
                             profiled: false,
-                            digest: pass.sha256.clone(),
                         });
                     }
                 }
@@ -357,7 +316,6 @@ impl Library {
                         id: device.ptx,
                         lines: artifact.summary(SnapshotId(device.ptx))?.lines,
                         profiled: false,
-                        digest: device.sha256.clone(),
                     });
                 }
             } else {
@@ -369,7 +327,6 @@ impl Library {
                             label: format!("Snapshot {} · {} ops", id.0, info.ops),
                             lines: info.lines,
                             profiled: false,
-                            digest: String::new(),
                         }),
                 );
             }
@@ -379,7 +336,7 @@ impl Library {
                 artifact,
                 source: path,
                 steps,
-                dir: None,
+                text: None,
                 runs_dir: Default::default(),
                 compilation_sha256: String::new(),
                 runs: vec![],
@@ -394,12 +351,9 @@ impl Library {
         let mut hash = Sha256::new();
         io::copy(&mut input, &mut hash)?;
         let digest = format!("{:x}", hash.finalize());
-        let dest = self.root.join(format!("build-{digest}"));
-        if dest.exists() {
-            return Build::archived(&dest);
-        }
         input.rewind()?;
-        let tmp = tempfile::tempdir_in(&self.root)?;
+        let tmp = tempfile::tempdir()?;
+        let db = Database::open(tmp.path().join("snapshots"))?;
         let mut build = Build {
             artifact: None,
             name: filename(&path),
@@ -407,15 +361,16 @@ impl Library {
             target: String::new(),
             steps: vec![],
             measured: None,
-            dir: None,
+            text: None,
             runs_dir: Default::default(),
-            compilation_sha256: String::new(),
+            compilation_sha256: digest,
             runs: vec![],
             selected_run: None,
             metric: String::new(),
             legacy: Default::default(),
         };
         if path.extension().is_some_and(|x| x == "crt") {
+            let mut known = HashMap::new();
             let mut reader = BufReader::new(input);
             let meta =
                 Header::deserialize(&mut serde_json::Deserializer::from_reader(&mut reader))?;
@@ -439,8 +394,7 @@ impl Library {
                     if let Some(old) = label.take() {
                         let n = build.steps.len();
                         let bytes = buf.trim_matches('\n').as_bytes();
-                        let mut step =
-                            self.store(old, format!("{:x}", Sha256::digest(bytes)), bytes)?;
+                        let mut step = store_dump(&db, &mut known, old, bytes)?;
                         if let Some(rows) = profile.snapshots.remove(&n) {
                             let mut heat = LineProfile::new();
                             for (line, _, metrics) in rows {
@@ -471,57 +425,60 @@ impl Library {
                 "Timeline refers to a missing pass"
             );
         } else {
-            build
-                .steps
-                .push(self.store("Source".into(), digest, input)?);
+            let id = db.import_source(input)?;
+            build.steps.push(Step {
+                label: "Source".into(),
+                id: id.0,
+                lines: db.snapshot(id)?.summary().lines,
+                profiled: false,
+            });
         }
-        write(&tmp.path().join("build.json"), &build)?;
-        fs::rename(tmp.path(), &dest)?;
-        self.versions
-            .retain(|v| v.archive.is_some() || v.source != build.source);
-        self.register(&dest)?;
-        self.sort();
-        build.dir = Some(dest);
+        build.text = Some(Arc::new(TextImport { db, dir: tmp }));
         Ok(build)
-    }
-
-    fn store(&mut self, label: String, digest: String, bytes: impl io::Read) -> Result<Step> {
-        let id = match self.known.get(&digest) {
-            Some(id) => SnapshotId(*id),
-            None => {
-                let id = self.db.import_source(bytes)?;
-                self.known.insert(digest.clone(), id.0);
-                id
-            }
-        };
-        Ok(Step {
-            label,
-            id: id.0,
-            digest,
-            lines: self.db.snapshot(id)?.summary().lines,
-            profiled: false,
-        })
     }
 
     pub fn snapshot(&self, build: &Build, n: usize) -> Result<Snapshot> {
         let id = SnapshotId(build.steps[n].id);
         if let Some(artifact) = &build.artifact {
             artifact.snapshot(id)
-        } else if build.dir.is_some() {
-            self.db.snapshot(id)
+        } else if let Some(text) = &build.text {
+            text.db.snapshot(id)
         } else {
             Snapshot::open(&build.source, id)
         }
     }
 
     pub fn index(&self, build: &Build, id: SnapshotId, model: File) -> Result<Snapshot> {
-        ensure!(
-            build.dir.is_some(),
-            "External databases are read only. Open the original IR to add an index."
-        );
-        self.db.index_json(id, model)?;
-        self.db.snapshot(id)
+        let text = build
+            .text
+            .as_ref()
+            .context("External databases are read only. Open the original IR to add an index.")?;
+        text.db.index_json(id, model)?;
+        text.db.snapshot(id)
     }
+}
+
+fn store_dump(
+    db: &Database,
+    known: &mut HashMap<[u8; 32], SnapshotId>,
+    label: String,
+    bytes: &[u8],
+) -> Result<Step> {
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    let id = match known.get(&digest) {
+        Some(id) => *id,
+        None => {
+            let id = db.import_source(bytes)?;
+            known.insert(digest, id);
+            id
+        }
+    };
+    Ok(Step {
+        label,
+        id: id.0,
+        lines: db.snapshot(id)?.summary().lines,
+        profiled: false,
+    })
 }
 
 impl Build {
@@ -600,17 +557,7 @@ impl Build {
     }
 
     pub fn read_only(&self) -> bool {
-        self.dir.is_none()
-    }
-
-    fn archived(path: &Path) -> Result<Self> {
-        let mut build: Self = read(&path.join("build.json"))?;
-        ensure!(
-            !build.steps.is_empty() && build.measured.is_none_or(|n| n < build.steps.len()),
-            "Invalid archive manifest"
-        );
-        build.dir = Some(path.into());
-        Ok(build)
+        self.text.is_none()
     }
 
     pub fn profile(&self, n: usize) -> Result<LineProfile> {
@@ -618,7 +565,15 @@ impl Build {
             return run.profile(n);
         }
         if self.steps[n].profiled {
-            read(&self.dir.as_ref().unwrap().join(format!("{n}.json")))
+            read(
+                &self
+                    .text
+                    .as_ref()
+                    .context("No embedded profile")?
+                    .dir
+                    .path()
+                    .join(format!("{n}.json")),
+            )
         } else {
             Ok(LineProfile::new())
         }
@@ -630,9 +585,11 @@ impl Build {
         }
         read(
             &self
-                .dir
+                .text
                 .as_ref()
                 .context("No timeline")?
+                .dir
+                .path()
                 .join("timeline.json"),
         )
     }
@@ -644,7 +601,31 @@ mod tests {
     use pliron_inspect_protocol::trace::CrabbitTraceFile;
 
     #[test]
-    fn archived_versions_reuse_ir_and_keep_attribution_separate() -> Result<()> {
+    fn opening_an_artifact_needs_no_library_files() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("library");
+        let path = tmp.path().join("test.pldb");
+        Database::open(&path)?.import_source("source".as_bytes())?;
+        let mut lib = Library::open(root.clone())?;
+        assert!(!root.exists());
+        let build = lib.load(&path)?;
+        assert!(build.read_only());
+        assert_eq!(lib.snapshot(&build, 0)?.line(1)?, "source");
+        assert!(!root.exists());
+
+        // Old library contents may be stale or locked by an older inspector.
+        fs::create_dir_all(root.join("build-old"))?;
+        fs::write(root.join("ir.pldb"), "not a database")?;
+        fs::write(root.join("build-old/build.json"), "not a manifest")?;
+        let mut lib = Library::open(root.clone())?;
+        assert!(lib.versions.is_empty());
+        assert!(lib.load(&path)?.runs.is_empty());
+        assert_eq!(fs::read(root.join("ir.pldb"))?, b"not a database");
+        Ok(())
+    }
+
+    #[test]
+    fn text_snapshots_are_scoped_to_the_open_build() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().join("lib");
         let path = tmp.path().join("run.crt");
@@ -672,18 +653,19 @@ mod tests {
         }});
         fs::write(&path, format!("{profile:#}{dumps}"))?;
         let measured = lib.load(&path)?;
-        assert_eq!(measured.steps[0].id, build.steps[0].id);
-        assert_eq!(lib.db.snapshots()?.count(), 1);
+        let scratch = measured.text.as_ref().unwrap().dir.path().to_owned();
+        assert_eq!(measured.text.as_ref().unwrap().db.snapshots()?.count(), 1);
         assert!(build.profile(1)?.is_empty());
-        fs::remove_file(&path)?;
-        drop(lib);
-        let mut lib = Library::open(dir)?;
-        assert_eq!(lib.versions.len(), 2);
-        let offline = lib.load(measured.dir.as_ref().unwrap())?;
-        assert_eq!(offline.measured, Some(1));
-        assert_eq!(offline.samples()?.line, [2, 0, 2]);
-        assert_eq!(offline.profile(1)?[&2]["cycles"], 7.);
-        assert!(offline.profile(0)?.is_empty());
+        assert_eq!(measured.measured, Some(1));
+        assert_eq!(measured.samples()?.line, [2, 0, 2]);
+        assert_eq!(measured.profile(1)?[&2]["cycles"], 7.);
+        assert!(measured.profile(0)?.is_empty());
+        let clone = measured.clone();
+        drop(measured);
+        assert!(scratch.exists());
+        drop(clone);
+        assert!(!scratch.exists());
+        assert!(!dir.exists());
         Ok(())
     }
 
@@ -697,13 +679,12 @@ mod tests {
         let mut lib = Library::open(tmp.path().join("lib"))?;
         lib.discover(tmp.path())?;
         assert_eq!(lib.versions.len(), 1);
-        assert_eq!(lib.db.snapshots()?.count(), 0);
+        assert!(!tmp.path().join("lib").exists());
         let b = lib.load(&path)?;
         let s = lib.snapshot(&b, 0)?;
         assert_eq!(s.line(1)?, "first\r\n");
         assert_eq!(s.line(2)?, "π\n");
-        lib.load(&path)?;
-        assert_eq!(lib.db.snapshots()?.count(), 1);
+        assert!(!tmp.path().join("lib").exists());
         Ok(())
     }
 }

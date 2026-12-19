@@ -1,8 +1,9 @@
 # Native inspector
 
-The experimental desktop client uses GPUI and GPUI Kit. The window reads
-local files and a persistent [pliron-db](pliron-db.md) library. It shares
-analysis code with the web server and runs independently of the web UI.
+The experimental desktop client uses GPUI and GPUI Kit. It reads
+[pliron-db](pliron-db.md) artifacts in place and loads recordings from the
+selected library. It shares analysis code with the web server and runs
+independently of the web UI.
 
 ## Build and run
 
@@ -41,7 +42,7 @@ toolchain. Use a release build for performance measurements. The default
 workspace members keep headless builds independent of the desktop libraries.
 Test all crates with `cargo test --workspace`.
 
-With no path the app opens the local library. For a Cargo project the
+With no path the app offers a file or folder picker. For a Cargo project the
 inspector uses offline Cargo metadata to locate the workspace target
 directory, then scans profile and cross-target `pliron/` directories.
 It also accepts legacy `.crabbit-traces` folders and individual `.crt`,
@@ -60,18 +61,18 @@ Recordings from the previous build stay separate.
   Alternatively, `--engine PATH` runs a compiled dialect engine directly.
   Choose a trusted project or executable. Opening a trace alone never selects
   an executable from its contents.
-- **Index pass** adds a semantic index to the selected source. Opening a
-  semantic view builds it on demand. Later visits use the saved index.
-  External `.pldb` files open read-only. Select an indexed snapshot there,
-  or import the original source to create an index in the library.
+- **Index pass** adds a temporary semantic index to an open text input.
+  Opening a semantic view builds it on demand. Reopening the source rebuilds
+  the index when needed. Compiler `.pldb` files open read-only and use their
+  embedded indexes.
 - Use `--step N` for a zero-based pass and `--view` with `text`, `diff`,
   `program`, `cfg`, `tree`, `flamegraph`, `timeline`, `analysis` or `versions`.
   Timeline selects the measured snapshot of the active run.
   Launching with `--view analysis` selects the mapped step for an Nsight
   Compute recording and otherwise defaults to the last host pass.
-- Use `--library DIR` to isolate a project or experiment. The default on
-  Linux is `$XDG_DATA_HOME/pliron-inspect/native`, usually under
-  `~/.local/share`. Only one running inspector can write a given library.
+- Use `--library DIR` to select the recording directory. The default on Linux
+  is `$XDG_DATA_HOME/pliron-inspect/native`, usually under `~/.local/share`.
+  Opening the app or a compilation works without creating the directory.
 
 ## Navigate
 
@@ -127,13 +128,22 @@ linked PTX or IR position. An empty link indicates insufficient mapping data.
 
 ## Storage and current limits
 
-The library stores IR in `ir.pldb`. Each distinct input file gets a directory
-keyed by its SHA-256 digest, a pass manifest and optional per-pass profile and
-timeline files. Identical snapshot text shares an IR ID, including across
-profiled versions. Attribution stays scoped to the input and pass. Single
-source files retain their original bytes. Trace dumps follow the web
-reader's newline normalization. Keep the original traces for metadata and
-measurements outside the supported fields.
+The compiler's `.pldb` contains the IR. Attaching a recording creates a
+directory under `<library>/external-<sha256>/` for that artifact. To inspect
+a build on another machine, copy the artifact and its matching recording
+directory, preserving the `external-<sha256>/run-*` paths. For example,
+if the copied folder contains `program.pldb` and `library/external-…`, run
+
+```sh
+./target/release/pliron-inspect-native /path/to/program.pldb \
+  --library /path/to/library --view analysis
+```
+
+The app opens `.crt`, `.plir` and `.ptx` inputs in temporary storage that
+is released when the build closes. Keep the original files. Reopening the
+same input finds its recordings under `<library>/build-<sha256>/runs/`.
+The app ignores the old shared `ir.pldb` and its saved build manifests.
+Existing files are left untouched.
 
 An import retains the parsed profile header and one IR dump at a time.
 Text fetches visible rows and searches by scanning lines on a worker. Tree
@@ -145,9 +155,6 @@ Legacy Timeline reads its sample arrays before indexing intervals by lane.
 New recordings use SQLite time ranges and 192 bins per viewport. This path
 can navigate back to Text without a semantic model.
 
-The format is experimental. A semantic index is reused by source digest
-without tracking dialect or compiler revisions. Use a fresh library when
-switching between incompatible dialects. Failed imports can leave unreferenced
-snapshots. The app currently opens one view at a time. Live language-server
-hover, verifier diagnostics, full reference lists, pass blame and simultaneous
-panes remain future work.
+The format is experimental. The app currently opens one view at a time.
+Live language-server hover, verifier diagnostics, full reference lists, pass
+blame and simultaneous panes remain future work.

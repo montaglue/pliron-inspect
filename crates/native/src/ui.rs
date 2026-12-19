@@ -372,9 +372,9 @@ impl Inspector {
     fn versions_view(&self, cx: &mut Cx) -> Div {
         if self.versions.is_empty() {
             return col().flex_1().justify_center().items_center().child(col().w(px(510.)).gap_4()
-                .child(div().text_color(rgb(MINT)).font_weight(FontWeight::SEMIBOLD).child("PLIRON   /   LOCAL LIBRARY"))
+                .child(div().text_color(rgb(MINT)).font_weight(FontWeight::SEMIBOLD).child("PLIRON   /   INSPECT"))
                 .child(div().text_size(px(29.)).font_weight(FontWeight::SEMIBOLD).child("Inspect a compilation"))
-                .child(muted("Open a Crabbit trace (.crt), textual IR (.plir), or a pliron-db archive (.pldb). To browse multiple builds, choose a project or its .crabbit-traces folder."))
+                .child(muted("Open a compiler artifact (.pldb), trace (.crt), or text file (.plir or .ptx). Choose a project or folder to browse builds."))
                 .child(row().gap_2().child(button("choose-file","Open file",true,cx,|s,cx|s.prompt(false,false,cx)).h(px(36.)).px_4())
                     .child(button("choose-folder","Browse folder",false,cx,|s,cx|s.prompt(true,false,cx)).h(px(36.)).px_4().bg(rgb(EDGE)))));
         }
@@ -385,7 +385,7 @@ impl Inspector {
                 range
                     .map(|i| {
                         let v = &s.versions[i];
-                        let path = v.archive.clone().unwrap_or_else(|| v.source.clone());
+                        let path = v.source.clone();
                         row()
                             .id(i)
                             .w_full()
@@ -403,13 +403,7 @@ impl Inspector {
                                     .child(muted(filename(&v.source)).truncate()),
                             )
                             .child(muted(v.detail.clone()).truncate())
-                            .child(div().w(px(70.)).text_color(rgb(MINT)).child(
-                                if v.archive.is_some() {
-                                    "Saved"
-                                } else {
-                                    "Open  ›"
-                                },
-                            ))
+                            .child(div().w(px(70.)).text_color(rgb(MINT)).child("Open  ›"))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.open(path.clone(), 0, View::Text, cx)
                             }))

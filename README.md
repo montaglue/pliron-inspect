@@ -8,21 +8,22 @@ dialects.
 ## Experimental desktop app
 
 The [native inspector](docs/native.md) opens Crabbit traces, textual IR and
-[pliron-db](docs/pliron-db.md) archives in a GPUI window. It keeps a local
-library of snapshots and profiles. See the [design](docs/design.md) for the
-storage model and the remaining work. The [profiling guide](docs/profiling.md)
+[pliron-db](docs/pliron-db.md) archives in a GPUI window. It reads compiler
+artifacts directly and keeps recordings in a separate library.
+See the [design](docs/design.md) for the storage model and the remaining
+work. The [profiling guide](docs/profiling.md)
 covers perf, eBPF, Heaptrack, [Nsight Compute](docs/profiling.md#nsight-compute)
 and backward attribution through compiler passes.
 Open **Analysis** to compare passes, check event coverage and jump from
 estimated costs to the IR. The same [report](docs/profiling.md#analysis-report)
-is available as JSON with `pliron-profile analyze path/to/compilation.crt`.
+is available as JSON with `pliron-profile analyze path/to/compilation.pldb`.
 
 ```sh
 cargo build --release -p pliron-inspect-native
 ./target/release/pliron-inspect-native /path/to/project
 ```
 
-Omit the project path to open the library, or pass a `.pldb` file directly.
+Omit the project path to choose a file or folder, or pass a `.pldb` file directly.
 The experimental Crabbit backend writes indexed compilation artifacts to
 `target/<profile>/pliron/`. These open without a dialect engine.
 
