@@ -48,7 +48,7 @@ pub fn write(w: &mut Writer, ir: &Ir, f: &Function, kind: Kind) {
         s.gate_merges();
     }
     let open = w.line(0, &format!("{signature} {{"), &[f.op]);
-    if s.d.cfg.len() > 0 {
+    if !s.d.cfg.is_empty() {
         if kind == Kind::Loops {
             s.slots(w);
         }

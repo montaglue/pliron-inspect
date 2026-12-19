@@ -174,6 +174,10 @@ impl Cfg {
         self.blocks.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
     /// The loops holding `block`, innermost first.
     pub fn loops_of(&self, block: usize) -> Vec<usize> {
         let mut out = Vec::new();

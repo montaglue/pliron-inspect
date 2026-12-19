@@ -304,7 +304,7 @@ impl<'a> Decompiler<'a> {
                     .iter()
                     .any(|a| a.key.ends_with("_rd") || a.key.ends_with("_rn"))
             });
-        if self.cfg.len() > 0 {
+        if !self.cfg.is_empty() {
             for (k, &arg) in self.block_args(0).iter().enumerate() {
                 self.names.insert(arg, format!("arg{k}"));
             }
@@ -968,7 +968,7 @@ impl<'a> Decompiler<'a> {
 
     fn signature(&mut self, f: &Function) -> String {
         let name = sem::demangle(&f.symbol);
-        if self.cfg.len() == 0 {
+        if self.cfg.is_empty() {
             return format!("fn {name}()");
         }
         let params: Vec<String> = self

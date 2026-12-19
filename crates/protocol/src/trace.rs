@@ -361,7 +361,10 @@ arith.constant 1
             derive_project_from_stem("my-crate-12345-1718000000000"),
             "my-crate"
         );
-        assert_eq!(derive_project_from_stem("1718000000000-12345"), "1718000000000");
+        assert_eq!(
+            derive_project_from_stem("1718000000000-12345"),
+            "1718000000000"
+        );
         assert_eq!(derive_project_from_stem("demo"), "demo");
     }
 
@@ -376,14 +379,26 @@ arith.constant 1
                 .as_nanos()
         ));
         std::fs::create_dir_all(dir.join("demo")).unwrap();
-        std::fs::write(dir.join("demo").join("1-1.crt"), "{\"name\":\"demo\",\"kind\":\"k\"}").unwrap();
-        std::fs::write(dir.join("demo").join("2-1.crt"), "{\"name\":\"demo\",\"kind\":\"k\"}").unwrap();
+        std::fs::write(
+            dir.join("demo").join("1-1.crt"),
+            "{\"name\":\"demo\",\"kind\":\"k\"}",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("demo").join("2-1.crt"),
+            "{\"name\":\"demo\",\"kind\":\"k\"}",
+        )
+        .unwrap();
         std::fs::write(
             dir.join("demo-99-100.crt"),
             "{\"name\":\"demo-99-100\",\"kind\":\"k\"}",
         )
         .unwrap();
-        std::fs::write(dir.join("other-1-2.crt"), "{\"name\":\"other-1-2\",\"kind\":\"k\"}").unwrap();
+        std::fs::write(
+            dir.join("other-1-2.crt"),
+            "{\"name\":\"other-1-2\",\"kind\":\"k\"}",
+        )
+        .unwrap();
 
         let projects = discover_trace_projects(&dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
