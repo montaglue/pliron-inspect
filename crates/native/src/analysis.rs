@@ -208,7 +208,7 @@ impl Selection {
             View::Text | View::Versions if !self.index => return Ok(Content::Text),
             View::Diff => {
                 ensure!(
-                    self.step > 0,
+                    self.build.previous_step(self.step).is_some(),
                     "Select a later pass to compare it with its predecessor."
                 );
                 let old = lib.snapshot(&self.build, self.step - 1)?;
@@ -261,11 +261,12 @@ impl Selection {
                     let graph = doc.graph.context("Could not build a control flow graph")?;
                     return Ok(Content::Graph(Arc::new(graph)));
                 }
-                let before = if self.mode == "changes" && self.step > 0 {
-                    Some(materialize(&self.indexed(lib, self.step - 1)?)?)
-                } else {
-                    None
-                };
+                let before =
+                    if self.mode == "changes" && self.build.previous_step(self.step).is_some() {
+                        Some(materialize(&self.indexed(lib, self.step - 1)?)?)
+                    } else {
+                        None
+                    };
                 let view = views::view(self.mode, &ir, Some(&func.symbol), before.as_ref());
                 page.functions = view.functions;
                 let mut info = view.lines.into_iter();

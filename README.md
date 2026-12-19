@@ -18,9 +18,13 @@ estimated costs to the IR. The same [report](docs/profiling.md#analysis-report)
 is available as JSON with `pliron-profile analyze path/to/compilation.crt`.
 
 ```sh
-cargo build -p pliron-inspect-native
-target/debug/pliron-inspect-native --dialects ../crabbit ../crabbit
+cargo build --release -p pliron-inspect-native
+./target/release/pliron-inspect-native /path/to/project
 ```
+
+Omit the project path to open the library, or pass a `.pldb` file directly.
+The experimental Crabbit backend writes indexed compilation artifacts to
+`target/<profile>/pliron/`. These open without a dialect engine.
 
 See [desktop setup and controls](docs/native.md) for dependencies, keyboard
 shortcuts and memory limits. The following sections describe the web client.

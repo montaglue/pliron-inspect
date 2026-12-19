@@ -4,7 +4,7 @@ The experimental desktop client uses GPUI and GPUI Kit. The window reads
 local files and a persistent [pliron-db](pliron-db.md) library. It shares
 analysis code with the web server and runs independently of the web UI.
 
-## Run against the sibling Crabbit checkout
+## Build and run
 
 The workspace selects Rust nightly through `rust-toolchain.toml`. If your
 installed nightly predates Rust 1.100, run `rustup update nightly` before
@@ -15,9 +15,25 @@ FreeType, libxcb, libxkbcommon and libxkbcommon-x11. The build needs their
 development files, pkg-config, a C++ toolchain and CMake. Desktop file
 pickers need a working desktop portal. A path on the command line also works.
 
+On Ubuntu, install the native development packages if they are missing.
+
 ```sh
-cargo build -p pliron-inspect-native
-target/debug/pliron-inspect-native --dialects ../crabbit ../crabbit
+sudo apt install build-essential cmake pkg-config libfontconfig-dev libfreetype-dev \
+  libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1
+```
+
+From the repository root, build the desktop package and start it.
+
+```sh
+cargo build --release -p pliron-inspect-native
+./target/release/pliron-inspect-native
+```
+
+Pass a project or a compilation file to open it directly.
+
+```sh
+./target/release/pliron-inspect-native /path/to/project
+./target/release/pliron-inspect-native /path/to/project/target/release/pliron/program.pldb
 ```
 
 Running the binary separately lets the dialect project use its own Rust
@@ -25,12 +41,20 @@ toolchain. Use a release build for performance measurements. The default
 workspace members keep headless builds independent of the desktop libraries.
 Test all crates with `cargo test --workspace`.
 
-The first positional argument can be a project with a `.crabbit-traces`
-directory, a traces folder, an individual `.crt` or `.plir` file, or a
-`.pldb` database. With no path the app opens the local library. A folder
-scan includes its immediate subdirectories and imports files on selection.
+With no path the app opens the local library. For a Cargo project the
+inspector uses offline Cargo metadata to locate the workspace target
+directory, then scans profile and cross-target `pliron/` directories.
+It also accepts legacy `.crabbit-traces` folders and individual `.crt`,
+`.plir`, `.ptx` and `.pldb` files.
 
-- Text and IR Diff work without a dialect engine. For semantic views, use
+The experimental Crabbit backend on `experiment/pliron-db-artifacts`
+writes indexed `.pldb` files. The desktop app reads those files directly
+without loading dialects. It shows host passes first, then GPU passes
+and PTX. Diffs stay within one pipeline. Rebuilding replaces the artifact.
+The app checks for a replacement every second while viewing the file.
+Recordings from the previous build stay separate.
+
+- Text and IR Diff work without a dialect engine. For unindexed source, use
   **Dialects** or `--dialects DIR` to let [pliron-lsp](https://github.com/montaglue/pliron-lsp)
   build and run the project's engine. See the [installation instructions](../README.md#building-from-source).
   Alternatively, `--engine PATH` runs a compiled dialect engine directly.
@@ -44,7 +68,7 @@ scan includes its immediate subdirectories and imports files on selection.
   `program`, `cfg`, `tree`, `flamegraph`, `timeline`, `analysis` or `versions`.
   Timeline selects the measured snapshot of the active run.
   Launching with `--view analysis` selects the mapped step for an Nsight
-  Compute recording and otherwise defaults to the last pass.
+  Compute recording and otherwise defaults to the last host pass.
 - Use `--library DIR` to isolate a project or experiment. The default on
   Linux is `$XDG_DATA_HOME/pliron-inspect/native`, usually under
   `~/.local/share`. Only one running inspector can write a given library.
@@ -93,8 +117,9 @@ rows, exact columns, full stacks and all diagnostics.
 
 For GPU work, open a `.ptx` file or the matching pliron compilation. Click
 **Attach recording**, choose a `.ncu-rep` and select the matching line-info
-cubin or host executable. The cubin picker is followed by an optional
-Crabbit line map picker. Cancel that last picker to skip LLVM attribution.
+cubin or host executable. A compilation artifact supplies its embedded
+line map for cubin imports. For older inputs an optional line map picker
+appears after the cubin picker. Cancel it to skip LLVM attribution.
 **Analysis** shows launch duration, grid and block dimensions, available
 throughput and occupancy counters, warp sampling reasons and SASS hotspots.
 Click a reason to rank instructions by that metric. A line button opens the

@@ -52,6 +52,7 @@ struct Inspector {
     error: Option<String>,
     versions: Vec<Version>,
     build: Option<Arc<Build>>,
+    watch: Option<Task<()>>,
     step: usize,
     engine: Option<Engine>,
     view: View,
@@ -126,6 +127,7 @@ impl Inspector {
             busy: None,
             error: None,
             build: None,
+            watch: None,
             step: 0,
             engine: args
                 .engine
@@ -244,6 +246,7 @@ impl Inspector {
                     return Ok(None);
                 };
                 let map = if gpu
+                    && build.artifact.is_none()
                     && binary.extension().is_some_and(|s| s == "cubin")
                     && recording.extension().is_some_and(|s| s == "ncu-rep")
                 {
@@ -289,7 +292,7 @@ impl Inspector {
                                     .run()
                                     .and_then(|r| r.steps.first())
                                     .copied()
-                                    .unwrap_or(build.steps.len() - 1);
+                                    .unwrap_or_else(|| build.host_last());
                                 this.build = Some(Arc::new(build));
                                 this.selected = None;
                                 this.change(if gpu { View::Analysis } else { View::Text }, cx);
@@ -373,21 +376,29 @@ impl Inspector {
                     .versions
                     .iter()
                     .any(|v| v.archive.as_ref() == Some(&path));
+                let modified = path.metadata()?.modified().ok();
                 let build = if path.is_dir() && !archive {
                     lib.discover(&path.canonicalize()?)?;
                     None
                 } else {
                     Some(Arc::new(lib.load(&path)?))
                 };
-                Ok((build, lib.versions.clone()))
+                Ok((build, lib.versions.clone(), modified))
             },
-            move |this, (build, versions), cx| {
+            move |this, (build, versions, modified), cx| {
                 this.versions = versions;
                 if let Some(build) = build {
                     this.step = if step == usize::MAX && view == View::Analysis {
                         build.analysis_step()
                     } else {
                         step.min(build.steps.len() - 1)
+                    };
+                    this.watch = if build.artifact.is_some()
+                        && let Some(stamp) = modified
+                    {
+                        Some(Self::watch_artifact(build.source.clone(), stamp, cx))
+                    } else {
+                        None
                     };
                     this.build = Some(build);
                     this.function = 0;
@@ -400,6 +411,43 @@ impl Inspector {
                 }
             },
         );
+    }
+
+    // Retain only a path and a timestamp between polls. Dropping this task
+    // cancels the watch when the user selects another compilation.
+    fn watch_artifact(
+        path: PathBuf,
+        stamp: std::time::SystemTime,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let file = path.clone();
+                let changed = cx
+                    .background_spawn(async move {
+                        file.metadata()
+                            .and_then(|m| m.modified())
+                            .is_ok_and(|modified| modified != stamp)
+                    })
+                    .await;
+                if changed
+                    && this
+                        .update(cx, |this, cx| {
+                            if this.busy.is_some() || this.view == View::Versions {
+                                return false;
+                            }
+                            this.open(path.clone(), this.step, this.view, cx);
+                            true
+                        })
+                        .unwrap_or(true)
+                {
+                    break;
+                }
+            }
+        })
     }
 
     fn change(&mut self, view: View, cx: &mut Context<Self>) {

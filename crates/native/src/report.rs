@@ -482,7 +482,7 @@ impl Inspector {
             .and_then(|r| r.evidence.gpu.as_ref());
         let last = gpu
             .and_then(|g| g.step)
-            .unwrap_or_else(|| self.build.as_ref().map_or(step, |b| b.steps.len() - 1));
+            .unwrap_or_else(|| self.build.as_ref().map_or(step, |b| b.host_last()));
         let ptx = self
             .build
             .as_ref()

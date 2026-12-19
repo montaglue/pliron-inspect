@@ -304,7 +304,8 @@ impl Inspector {
                     .map(|i| {
                         let step = &build.steps[i];
                         let active = s.step == i;
-                        let same = i > 0 && build.steps[i - 1].id == step.id;
+                        let same =
+                            build.previous_step(i).is_some() && build.steps[i - 1].id == step.id;
                         row()
                             .id(i)
                             .w_full()
@@ -333,7 +334,13 @@ impl Inspector {
                                     } else {
                                         FG
                                     }))
-                                    .child(step.label.clone()),
+                                    .child(
+                                        if i >= build.host_len() && Some(i) != build.ptx_step() {
+                                            format!("GPU · {}", step.label)
+                                        } else {
+                                            step.label.clone()
+                                        },
+                                    ),
                             )
                             .when(step.profiled, |d| {
                                 d.child(div().text_color(rgb(HOT)).child("•"))

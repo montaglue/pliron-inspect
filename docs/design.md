@@ -57,12 +57,13 @@ location and optional execution or measurement. An operation number only
 has meaning within its snapshot. Cross-pass navigation needs explicit
 provenance or a documented matching algorithm.
 
-## Planned publication and replacement
+## Publication and replacement
 
-The planned Crabbit exporter publishes one artifact per build output under Cargo's target
-directory. For example, consecutive release builds of the same binary
-reuse `target/release/pliron/my_program.pldb`. Keep separate outputs for
-different packages, target kinds, target triples and build profiles.
+The experimental Crabbit rustc backend publishes a compilation artifact
+under Cargo's target directory. For example, consecutive release builds of the same binary
+reuse `target/release/pliron/my_program.pldb`. Cargo's target triple and
+profile directories separate cross builds. Libraries and tests use the
+linked output filename including Cargo's disambiguating suffix.
 
 The path stays stable across builds. Each successful compilation gets a
 fresh ID in its metadata. Crabbit writes a temporary artifact, closes it
@@ -71,9 +72,10 @@ the last complete artifact in place. No build history or automatic archive
 is kept.
 
 When a workspace opens, the inspector resolves its target directory,
-scans for published artifacts and watches for replacements. It reads the
-current artifact directly. On replacement it reopens the file, discards
-stale view results and clears the active run selection. Recordings retain
+scans for published artifacts and opens a selected file directly. While
+viewing the compilation, the app checks the file modification time once per
+second. On replacement it reopens the file, discards stale view results
+and loads the new compilation's runs. Recordings retain
 their original compilation and executable identities. Reusing a path
 never transfers measurements to the new build.
 
