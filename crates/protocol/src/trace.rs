@@ -313,7 +313,7 @@ fn parse_parts(body: &str) -> Vec<CrabbitTraceDump> {
     parts
 }
 
-fn parse_part_marker(line: &str) -> Option<String> {
+pub fn parse_part_marker(line: &str) -> Option<String> {
     let trimmed = line.trim();
     if !trimmed.starts_with(PART_MARKER_PREFIX) || !trimmed.ends_with(PART_MARKER_SUFFIX) {
         return None;

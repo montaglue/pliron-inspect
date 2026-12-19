@@ -1,13 +1,10 @@
 mod folders;
-mod history;
-mod line_diff;
-mod lsp;
 mod profile;
-mod render;
 mod server;
 mod session;
 
 use clap::Parser as ClapParser;
+use pliron_inspect::{history, lsp, render};
 use std::path::PathBuf;
 
 use server::{AppState, build_router};
