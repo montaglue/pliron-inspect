@@ -49,6 +49,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/profile/timeline", post(profile_timeline))
         .route("/api/ir", post(add_ir))
         .route("/api/ir/render", post(render_ir))
+        .route("/api/ir/program", post(program_view))
+        .route("/api/ir/structure", post(structure_view))
+        .route("/api/ir/outline", post(outline_view))
         .route("/api/ir/{query}", post(ir_query))
         .route("/{*path}", get(serve_dist_asset))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024))
@@ -77,14 +80,27 @@ async fn capabilities() -> impl IntoResponse {
                 "IR snapshots, with the dialects' hover, definitions and diagnostics",
             ),
             ViewCapability::new("ir-diff", "IR Diff", "Snapshot diff"),
-            ViewCapability::new("cfg", "CFG", "Control-flow graph of a function"),
+            ViewCapability::new(
+                "program",
+                "High-level",
+                "The snapshot as structured code, loop outlines, dataflow, and what its pass changed",
+            ),
+            ViewCapability::new(
+                "cfg",
+                "CFG",
+                "A function's control flow: its loops as clusters, its blocks' code",
+            ),
             ViewCapability::new(
                 "flamegraph",
                 "Flamegraph",
                 "Where a profiled run's cycles go: function, loop, block, op",
             ),
             ViewCapability::new("timeline", "Timeline", "What a profiled run executed when"),
-            ViewCapability::new("tree", "Tree", "Operation hierarchy"),
+            ViewCapability::new(
+                "tree",
+                "Tree",
+                "Functions, their loop nests, blocks and code, with sizes and profile shares",
+            ),
             ViewCapability::new(
                 "versions",
                 "Versions",
@@ -95,8 +111,8 @@ async fn capabilities() -> impl IntoResponse {
             framework: "React".to_string(),
             bundler: "Vite".to_string(),
             language: "TypeScript".to_string(),
-            graph: "React Flow + Flowblocks geometry".to_string(),
-            tree: "D3 + d3-flextree".to_string(),
+            graph: "Graphviz (viz-js)".to_string(),
+            tree: "React outline".to_string(),
             text: "Monaco".to_string(),
             egraph: "Cytoscape.js".to_string(),
         },
@@ -445,6 +461,92 @@ async fn render_ir(State(state): State<AppState>, Json(req): Json<RenderIrReques
             .await,
     )
     .into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct ProgramRequest {
+    /// The server's id of the snapshot's IR.
+    id: String,
+    /// `code`, `loops`, `dataflow` or `changes`.
+    view: String,
+    /// The function's symbol; all functions when absent.
+    #[serde(default)]
+    function: Option<String>,
+    /// For `changes`: the id of the snapshot before.
+    #[serde(default)]
+    previous: Option<String>,
+}
+
+/// A program view of a snapshot: `{"status": "ready", "view", "partial"?}`,
+/// or `{"status": "pending" | "unavailable", "message"}`.
+async fn program_view(State(state): State<AppState>, Json(req): Json<ProgramRequest>) -> Response {
+    match state
+        .session
+        .program(&req.id, &req.view, req.function, req.previous.as_deref())
+        .await
+    {
+        Ok((view, partial)) => {
+            Json(json!({ "status": "ready", "view": view, "partial": partial })).into_response()
+        }
+        Err((code, message)) => Json(json!({
+            "status": if code == "engine-pending" { "pending" } else { "unavailable" },
+            "message": message
+        }))
+        .into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct StructureRequest {
+    id: String,
+    #[serde(default)]
+    function: Option<String>,
+}
+
+/// A function's blocks, edges and loops for the CFG view: `{"status":
+/// "ready", "structure", "partial"?}`, or `{"status": "pending" |
+/// "unavailable", "message"}`.
+async fn structure_view(
+    State(state): State<AppState>,
+    Json(req): Json<StructureRequest>,
+) -> Response {
+    match state.session.structure(&req.id, req.function).await {
+        Ok((structure, partial)) => Json(json!({
+            "status": "ready",
+            "structure": structure,
+            "partial": partial
+        }))
+        .into_response(),
+        Err((code, message)) => Json(json!({
+            "status": if code == "engine-pending" { "pending" } else { "unavailable" },
+            "message": message
+        }))
+        .into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct OutlineRequest {
+    id: String,
+}
+
+/// Every function's blocks and loops, for the tree view: `{"status":
+/// "ready", "functions", "partial"?}`, or `{"status": "pending" |
+/// "unavailable", "message"}`.
+async fn outline_view(State(state): State<AppState>, Json(req): Json<OutlineRequest>) -> Response {
+    match state.session.outline(&req.id).await {
+        Ok((functions, partial)) => Json(json!({
+            "status": "ready",
+            "functions": functions,
+            "partial": partial
+        }))
+        .into_response(),
+        Err((code, message)) => Json(json!({
+            "status": if code == "engine-pending" { "pending" } else { "unavailable" },
+            "message": message
+        }))
+        .into_response(),
+    }
 }
 
 #[derive(serde::Deserialize)]

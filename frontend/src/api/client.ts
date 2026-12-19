@@ -8,7 +8,11 @@ import type {
   HoverResult,
   LspPosition,
   OpenTraceResponse,
+  OutlineResponse,
+  ProgramResponse,
+  ProgramVariant,
   ReferencesResult,
+  StructureResponse,
   RenderDocument,
   RenderRequest,
   SessionState,
@@ -108,4 +112,26 @@ export function irReferences(id: string, position: LspPosition): Promise<Referen
 
 export function irDiagnostics(id: string): Promise<DiagnosticsResult> {
   return post<DiagnosticsResult>("/api/ir/diagnostics", { id });
+}
+
+/** Program view `view` of snapshot `id`, of `fn` (all functions without);
+ * `changes` compares with snapshot `previous`. */
+export function programView(
+  id: string,
+  view: ProgramVariant,
+  fn?: string | null,
+  previous?: string | null
+): Promise<ProgramResponse> {
+  return post<ProgramResponse>("/api/ir/program", { id, view, function: fn ?? null, previous: previous ?? null });
+}
+
+/** The blocks, edges and loops of function `fn` of snapshot `id` (by
+ * default its largest). */
+export function structureView(id: string, fn?: string | null): Promise<StructureResponse> {
+  return post<StructureResponse>("/api/ir/structure", { id, function: fn ?? null });
+}
+
+/** Every function's blocks and loops in snapshot `id`, for the tree view. */
+export function outlineView(id: string): Promise<OutlineResponse> {
+  return post<OutlineResponse>("/api/ir/outline", { id });
 }

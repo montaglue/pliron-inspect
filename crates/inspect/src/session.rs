@@ -26,8 +26,9 @@ use crate::render::{self, Ir, ModelResponse};
 
 /// IR documents kept for the UI (and open in pliron-lsp).
 const MAX_DOCS: usize = 16;
-/// Models kept for drawing other views of the same document.
-const MAX_MODELS: usize = 2;
+/// Models kept for drawing other views of the same documents (a snapshot,
+/// the one before it, and a profile's).
+const MAX_MODELS: usize = 4;
 /// Rust sources larger than this are not sent to the UI.
 const MAX_SOURCE_BYTES: u64 = 4 << 20;
 
@@ -245,6 +246,64 @@ impl Session {
             render::timeline::timeline(&model.ir, samples),
             model.partial,
         ))
+    }
+
+    /// Program view `view` (see [render::program::views::view]) of document
+    /// `id`, of function `function` (all when `None`); the changes view
+    /// compares it with document `previous`. Returns the view and what the
+    /// model could not read, or why there is none, as [Self::flamegraph].
+    pub async fn program(
+        &self,
+        id: &str,
+        view: &str,
+        function: Option<String>,
+        previous: Option<&str>,
+    ) -> Result<(render::program::views::ProgramView, Option<String>), (String, String)> {
+        let model = self.ready_model(id).await?;
+        let before = match previous {
+            Some(previous) if view == "changes" => Some(self.ready_model(previous).await?.ir),
+            _ => None,
+        };
+        let ir = Arc::clone(&model.ir);
+        let view = view.to_string();
+        let out = tokio::task::spawn_blocking(move || {
+            render::program::views::view(&view, &ir, function.as_deref(), before.as_deref())
+        })
+        .await
+        .map_err(|e| ("internal".to_string(), format!("{e}")))?;
+        Ok((out, model.partial))
+    }
+
+    /// The structure of function `function` of document `id` (by default
+    /// its largest), for the CFG view; or why there is none.
+    pub async fn structure(
+        &self,
+        id: &str,
+        function: Option<String>,
+    ) -> Result<(render::program::structure::Structure, Option<String>), (String, String)> {
+        let model = self.ready_model(id).await?;
+        let ir = Arc::clone(&model.ir);
+        let out = tokio::task::spawn_blocking(move || {
+            render::program::structure::structure(&ir, function.as_deref())
+        })
+        .await
+        .map_err(|e| ("internal".to_string(), format!("{e}")))?;
+        Ok((out, model.partial))
+    }
+
+    /// Every function's structure in document `id`, for the tree view; or
+    /// why there is none.
+    pub async fn outline(
+        &self,
+        id: &str,
+    ) -> Result<(Vec<render::program::structure::Structure>, Option<String>), (String, String)>
+    {
+        let model = self.ready_model(id).await?;
+        let ir = Arc::clone(&model.ir);
+        let out = tokio::task::spawn_blocking(move || render::program::structure::outline(&ir))
+            .await
+            .map_err(|e| ("internal".to_string(), format!("{e}")))?;
+        Ok((out, model.partial))
     }
 
     /// The engine's model of document `id`, or why there is none (as a

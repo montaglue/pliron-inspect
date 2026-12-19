@@ -9,13 +9,11 @@ import {
   importTrace,
   openDialects,
   openTrace,
-  renderDocument,
   setTracesFolder
 } from "./api/client";
 import type {
   DisplayCapabilities,
   OpenTraceResponse,
-  RenderDocument,
   SessionState,
   TraceListResponse,
   TraceSnapshot,
@@ -28,6 +26,7 @@ import { CfgView } from "./views/CfgView";
 import { FlameGraphView } from "./views/FlameGraphView";
 import { TimelineView } from "./views/TimelineView";
 import { IrDiffView } from "./views/IrDiffView";
+import { ProgramView } from "./views/ProgramView";
 import { TextView } from "./views/TextView";
 import { TreeView } from "./views/TreeView";
 import { VersionsView, type ProjectRow } from "./views/VersionsView";
@@ -135,8 +134,6 @@ function Viewer({ session, onChangeFolders }: { session: SessionState; onChangeF
   const [capabilities, setCapabilities] = useState<DisplayCapabilities | null>(null);
   const [activeView, setActiveView] = useState<ViewId>("text");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [document, setDocument] = useState<RenderDocument | null>(null);
-  const [cfgRootId, setCfgRootId] = useState<string | undefined>(undefined);
   /** A line the Text view is asked to bring into view (from another view). */
   const [reveal, setReveal] = useState<{ line: number } | null>(null);
   const [traceList, setTraceList] = useState<TraceListResponse | null>(null);
@@ -184,33 +181,6 @@ function Viewer({ session, onChangeFolders }: { session: SessionState; onChangeF
       live = false;
     };
   }, [snapshotText]);
-
-  useEffect(() => {
-    if (activeView !== "cfg" && activeView !== "tree") {
-      setDocument(null);
-      return;
-    }
-    if (!irId) return;
-    let live = true;
-    let timer: number | undefined;
-    const render = () =>
-      renderDocument({ id: irId, view: activeView, rootId: activeView === "cfg" ? cfgRootId : undefined })
-        .then((doc) => {
-          if (!live) return;
-          setDocument(doc);
-          setError(null);
-          // While the dialect engine builds or reads the IR, ask again.
-          if (doc.diagnostics?.some((diagnostic) => diagnostic.code === "engine-pending")) {
-            timer = window.setTimeout(render, 1500);
-          }
-        })
-        .catch((err: unknown) => live && setError(err instanceof Error ? err.message : String(err)));
-    render();
-    return () => {
-      live = false;
-      window.clearTimeout(timer);
-    };
-  }, [irId, activeView, cfgRootId, engineState]);
 
   const activateTrace = (trace: OpenTraceResponse, project?: string) => {
     setActiveTrace(trace);
@@ -345,6 +315,19 @@ function Viewer({ session, onChangeFolders }: { session: SessionState; onChangeF
               <TraceIcon />
               <span>Select a trace to inspect IR snapshots</span>
             </div>
+          ) : activeView === "program" ? (
+            <ProgramView
+              snapshots={snapshots}
+              step={snapshotStep}
+              irId={irId}
+              profile={profile}
+              snapshot={snapshotLabel(snapshots, snapshotStep) ?? ""}
+              onShowInText={(line) => {
+                setReveal({ line });
+                setActiveView("text");
+              }}
+              onStepChange={setSnapshotStep}
+            />
           ) : activeView === "flamegraph" ? (
             <FlameGraphView
               tracePath={activeTrace?.filepath ?? ""}
@@ -371,14 +354,30 @@ function Viewer({ session, onChangeFolders }: { session: SessionState; onChangeF
             />
           ) : activeView === "cfg" ? (
             <CfgView
-              document={document}
-              rootId={cfgRootId}
-              onSelectRoot={setCfgRootId}
-              snapshot={snapshotLabel(snapshots, snapshotStep)}
+              irId={irId}
               profile={profile}
+              snapshot={snapshotLabel(snapshots, snapshotStep)}
+              onShowInText={(line) => {
+                setReveal({ line });
+                setActiveView("text");
+              }}
+              step={snapshotStep}
+              count={snapshots.length}
+              onStepChange={setSnapshotStep}
             />
           ) : (
-            <TreeView document={document} snapshot={snapshotLabel(snapshots, snapshotStep)} />
+            <TreeView
+              irId={irId}
+              profile={profile}
+              snapshot={snapshotLabel(snapshots, snapshotStep)}
+              onShowInText={(line) => {
+                setReveal({ line });
+                setActiveView("text");
+              }}
+              step={snapshotStep}
+              count={snapshots.length}
+              onStepChange={setSnapshotStep}
+            />
           )}
         </div>
       </section>
@@ -587,6 +586,8 @@ function ViewIcon({ view }: { view: ViewId }) {
   switch (view) {
     case "ir-diff":
       return <DiffIcon />;
+    case "program":
+      return <ProgramIcon />;
     case "cfg":
       return <CfgIcon />;
     case "flamegraph":
@@ -619,6 +620,16 @@ function DiffIcon() {
       <path d="M12 5l3 3-3 3" />
       <path d="M15 16h-5" />
       <path d="M12 13l-3 3 3 3" />
+    </SvgIcon>
+  );
+}
+
+function ProgramIcon() {
+  return (
+    <SvgIcon>
+      <path d="M8 6 4 12l4 6" />
+      <path d="M16 6l4 6-4 6" />
+      <path d="M13 5l-2 14" />
     </SvgIcon>
   );
 }
@@ -766,9 +777,10 @@ function RefreshIcon() {
 const fallbackViews: Array<{ id: ViewId; label: string; description: string }> = [
   { id: "text", label: "Text", description: "IR snapshots" },
   { id: "ir-diff", label: "IR Diff", description: "Snapshot diff" },
-  { id: "cfg", label: "CFG", description: "Control-flow graph of a function" },
+  { id: "program", label: "High-level", description: "The snapshot as structured code, loop outlines, dataflow, and what its pass changed" },
+  { id: "cfg", label: "CFG", description: "A function's control flow: its loops as clusters, its blocks' code" },
   { id: "flamegraph", label: "Flamegraph", description: "Where a profiled run's cycles go: function, loop, block, op" },
   { id: "timeline", label: "Timeline", description: "What a profiled run executed when" },
-  { id: "tree", label: "Tree", description: "Operation hierarchy" },
+  { id: "tree", label: "Tree", description: "Functions, their loop nests, blocks and code, with sizes and profile shares" },
   { id: "versions", label: "Versions", description: "Trace versions of the selected project" }
 ];

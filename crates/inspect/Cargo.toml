@@ -17,6 +17,7 @@ path = "src/main.rs"
 pliron-inspect-protocol.workspace = true
 pliron-lsp-protocol.workspace = true
 flowblocks = "0.2"
+rustc-demangle = "0.1"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

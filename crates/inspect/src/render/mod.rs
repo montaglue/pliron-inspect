@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 pub mod cfg;
 pub mod flame;
+pub mod program;
 pub mod timeline;
 pub mod tree;
 

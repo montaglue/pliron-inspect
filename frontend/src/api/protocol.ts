@@ -1,4 +1,4 @@
-export type ViewId = "ir-diff" | "cfg" | "flamegraph" | "timeline" | "tree" | "text" | "versions";
+export type ViewId = "ir-diff" | "program" | "cfg" | "flamegraph" | "timeline" | "tree" | "text" | "versions";
 
 export type DisplayCapabilities = {
   protocolVersion: number;
@@ -81,6 +81,63 @@ export type Timeline = {
 
 export type TimelineResponse =
   | { status: "ready"; timeline: Timeline; partial?: string | null }
+  | { status: "pending" | "unavailable"; message: string };
+
+/** The program views of a snapshot. */
+export type ProgramVariant = "code" | "loops" | "dataflow" | "changes";
+
+export type ProgramFunction = {
+  symbol: string;
+  /** Demangled. */
+  name: string;
+  /** The snapshot lines its IR spans. */
+  firstLine?: number | null;
+  lastLine?: number | null;
+  blocks: number;
+};
+
+/** A program view: text whose lines say which IR lines they stand for. */
+export type ProgramDocument = {
+  functions: ProgramFunction[];
+  text: string;
+  /** One per line of `text`: the snapshot lines it stands for; a line
+   * opening a scope says the line (1-based) closing it. */
+  lines: Array<{ ir?: number[]; end?: number }>;
+  note?: string | null;
+};
+
+export type ProgramResponse =
+  | { status: "ready"; view: ProgramDocument; partial?: string | null }
+  | { status: "pending" | "unavailable"; message: string };
+
+/** A function's blocks, edges and loop nest, for the CFG view. */
+export type Structure = {
+  functions: ProgramFunction[];
+  symbol?: string | null;
+  name: string;
+  signature: string;
+  blocks: Array<{
+    label: string;
+    fullLabel: string;
+    lines: string[];
+    exit?: string;
+    ops: number;
+    ir: number[];
+    /** The first snapshot line of each statement (0: none). */
+    lineIr: number[];
+    innermost?: number;
+  }>;
+  edges: Array<{ from: number; to: number; kind: "jump" | "true" | "false" | "back" | "exit" }>;
+  loops: Array<{ header: number; parent?: number; depth: number; head: string; blocks: number[] }>;
+  machine: boolean;
+};
+
+export type OutlineResponse =
+  | { status: "ready"; functions: Structure[]; partial?: string | null }
+  | { status: "pending" | "unavailable"; message: string };
+
+export type StructureResponse =
+  | { status: "ready"; structure: Structure; partial?: string | null }
   | { status: "pending" | "unavailable"; message: string };
 
 /** One step of a trace's history: snapshot `step` against the one before. */

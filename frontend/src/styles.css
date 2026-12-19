@@ -2333,3 +2333,321 @@ button {
 .timeline-canvas canvas:active {
   cursor: grabbing;
 }
+
+/* ---- High-level (program) views ---- */
+
+.program-view {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #16181c;
+}
+
+.program-toolbar {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 12px;
+  border-bottom: 1px solid #2f353d;
+  background: #191c20;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.program-variants {
+  display: inline-flex;
+  border: 1px solid #374151;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.program-variants button {
+  border: 0;
+  border-right: 1px solid #374151;
+  background: #20242a;
+  color: #c3cad5;
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.program-variants button:last-child {
+  border-right: 0;
+}
+
+.program-variants button.active {
+  background: #2b4a6f;
+  color: #f3f4f6;
+}
+
+.program-function {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #9aa4b2;
+}
+
+.program-function select {
+  max-width: 420px;
+  background: #20242a;
+  color: #e5e7eb;
+  border: 1px solid #374151;
+  border-radius: 4px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.program-compare {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #c3cad5;
+  cursor: pointer;
+}
+
+.program-hint {
+  margin-left: auto;
+}
+
+.program-message {
+  padding: 24px 16px;
+}
+
+.program-editor {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---- CFG (loop clusters) ---- */
+
+.cfg2-view {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #16181c;
+}
+
+.cfg2-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.cfg2-actions button,
+.cfg2-block button {
+  min-height: 26px;
+  border: 1px solid #374151;
+  border-radius: 4px;
+  background: #252a31;
+  color: #d1d5db;
+  cursor: pointer;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.cfg2-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+.cfg2-canvas {
+  position: relative;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+}
+
+.cfg2-graph {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+.cfg2-graph g.node,
+.cfg2-graph g.cluster {
+  cursor: pointer;
+}
+
+.cfg2-graph g.node:hover path,
+.cfg2-graph g.node:hover polygon {
+  stroke: #9cdcfe;
+}
+
+.cfg2-side {
+  border-left: 1px solid #2f353d;
+  background: #191c20;
+  overflow: auto;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #c3cad5;
+}
+
+.cfg2-block h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  color: #e5e7eb;
+}
+
+.cfg2-meta {
+  color: #8b949e;
+  margin-bottom: 6px;
+}
+
+.cfg2-block pre {
+  margin: 0 0 8px;
+  padding: 8px;
+  background: #111317;
+  border: 1px solid #2a2f37;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.cfg2-hint {
+  color: #8b949e;
+  line-height: 1.5;
+}
+
+.cfg2-loops {
+  margin-top: 14px;
+  border-top: 1px solid #2f353d;
+  padding-top: 8px;
+}
+
+.cfg2-loops h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: #9cdcfe;
+}
+
+.cfg2-loop {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.cfg2-loop-head {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: #e5e7eb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cfg2-loop-meta {
+  margin-left: auto;
+  color: #8b949e;
+  white-space: nowrap;
+}
+
+/* ---- Tree (outline) ---- */
+
+.outline-view {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #16181c;
+}
+
+.outline-rows {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0 24px;
+  font-size: 12px;
+}
+
+.outline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  padding-right: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: #c3cad5;
+}
+
+.outline-row:hover {
+  background: #1f242b;
+}
+
+.outline-row.selected {
+  background: #23344a;
+}
+
+.outline-caret {
+  width: 12px;
+  color: #8b949e;
+  flex: none;
+}
+
+.outline-label {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: #e5e7eb;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.outline-row.kind-function .outline-label {
+  color: #9cdcfe;
+  font-weight: 600;
+}
+
+.outline-row.kind-loop .outline-label {
+  color: #7fd1c7;
+}
+
+.outline-row.kind-block .outline-label {
+  color: #b5cea8;
+}
+
+.outline-row.kind-statement .outline-label {
+  color: #d4d4d4;
+}
+
+.outline-detail {
+  color: #7d8590;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.outline-heat {
+  flex: none;
+  width: 150px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.outline-bar {
+  height: 8px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #b9500d, #e0782a);
+  max-width: 100px;
+}
+
+.outline-share {
+  color: #f0b27a;
+  font-variant-numeric: tabular-nums;
+}

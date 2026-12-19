@@ -123,3 +123,13 @@ export function describe(metrics: Metrics, total: number): string {
   }
   return rows.join("  \n");
 }
+
+/** Cycles of the snapshot lines `first..=last` (a function's IR). */
+export function rangeCycles(profile: SnapshotProfile, first?: number | null, last?: number | null): number {
+  if (!first || !last) return 0;
+  let cycles = 0;
+  for (const [line, metrics] of profile.byLine) {
+    if (line >= first && line <= last) cycles += metrics.cycles ?? 0;
+  }
+  return cycles;
+}
