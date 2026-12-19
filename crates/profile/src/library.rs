@@ -4,11 +4,15 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, BufWriter, Seek, Write},
     path::{Path, PathBuf},
+    sync::Arc,
     time::SystemTime,
 };
 
 use anyhow::{Context, Result, ensure};
-use pliron_db::{Database, Snapshot, SnapshotId};
+use pliron_db::{
+    Database, Snapshot, SnapshotId,
+    artifact::{Artifact, Side},
+};
 pub type LineProfile = HashMap<u32, BTreeMap<String, f64>>;
 use pliron_inspect_protocol::trace::parse_part_marker;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -44,6 +48,8 @@ pub struct Build {
     pub(crate) runs_dir: PathBuf,
     #[serde(skip)]
     pub compilation_sha256: String,
+    #[serde(skip)]
+    pub artifact: Option<Arc<Artifact>>,
     #[serde(skip)]
     pub runs: Vec<crate::Run>,
     #[serde(skip)]
@@ -110,6 +116,33 @@ fn modified(path: &Path) -> SystemTime {
         .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
+fn target_directory(root: &Path) -> PathBuf {
+    // Cargo resolves workspace members, .cargo/config.toml and CARGO_TARGET_DIR.
+    if root.join("Cargo.toml").is_file()
+        && let Ok(out) = std::process::Command::new("cargo")
+            .current_dir(root)
+            .args(["metadata", "--offline", "--no-deps", "--format-version=1"])
+            .output()
+        && out.status.success()
+        && let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+        && let Some(path) = meta["target_directory"].as_str()
+    {
+        return PathBuf::from(path);
+    }
+    root.join("target")
+}
+
+fn subdirs(path: &Path) -> Result<Vec<PathBuf>> {
+    let mut result = vec![];
+    for item in fs::read_dir(path)? {
+        let item = item?;
+        if item.file_type()?.is_dir() {
+            result.push(item.path());
+        }
+    }
+    Ok(result)
+}
+
 impl Library {
     pub fn open(root: PathBuf) -> Result<Self> {
         fs::create_dir_all(&root)?;
@@ -166,21 +199,47 @@ impl Library {
         self.versions.sort_by_key(|v| std::cmp::Reverse(v.modified));
     }
 
-    /// Discover files up to one project directory deep. Import only on selection.
+    /// Discover legacy traces and Cargo profile or target-triple/profile
+    /// publication directories. Never walk dependency or incremental trees.
     pub fn discover(&mut self, root: &Path) -> Result<()> {
         let nested = root.join(".crabbit-traces");
-        let root = if nested.is_dir() {
-            nested.as_path()
+        let mut dirs = vec![root.to_owned()];
+        if nested.is_dir() {
+            dirs.extend(subdirs(&nested)?);
+            dirs.push(nested);
+        } else {
+            dirs.extend(subdirs(root)?);
+        }
+        let target = target_directory(root);
+        let target = if target.is_dir() {
+            target.as_path()
         } else {
             root
         };
-        let mut dirs = vec![root.to_owned()];
-        for item in fs::read_dir(root)? {
-            let item = item?;
-            if item.file_type()?.is_dir() {
-                dirs.push(item.path());
+        let cargo_target =
+            target != root || root.ends_with("target") || root.join("CACHEDIR.TAG").is_file();
+        for profile in subdirs(target)? {
+            let direct = profile.join("pliron");
+            if direct.is_dir() {
+                dirs.push(direct);
+            }
+            if !cargo_target
+                || profile.join("deps").is_dir()
+                || profile
+                    .file_name()
+                    .is_some_and(|n| n == "deps" || n == "incremental" || n == "build")
+            {
+                continue;
+            }
+            for child in subdirs(&profile)? {
+                let dir = child.join("pliron");
+                if dir.is_dir() {
+                    dirs.push(dir);
+                }
             }
         }
+        dirs.sort();
+        dirs.dedup();
         self.versions.retain(|v| v.archive.is_some());
         // Versions are newest first, including when several builds have the same path.
         let saved: HashMap<_, _> = self
@@ -201,7 +260,11 @@ impl Library {
                 {
                     self.versions.push(Version {
                         modified: modified(&source),
-                        name: filename(&dir),
+                        name: if dir.ends_with("pliron") {
+                            filename(&source)
+                        } else {
+                            filename(&dir)
+                        },
                         detail: "Open to inspect".into(),
                         source,
                         archive: None,
@@ -220,6 +283,13 @@ impl Library {
             build.compilation_sha256 = filename(dir).trim_start_matches("build-").to_owned();
         } else {
             build.compilation_sha256 = crate::file_digest(&build.source)?;
+            if let Some(artifact) = &build.artifact {
+                ensure!(
+                    Artifact::open(&build.source)?
+                        .is_some_and(|current| current.compilation.id == artifact.compilation.id),
+                    "compilation replaced while opening"
+                );
+            }
             build.runs_dir = self
                 .root
                 .join(format!("external-{}", build.compilation_sha256));
@@ -260,19 +330,53 @@ impl Library {
             .canonicalize()
             .with_context(|| path.display().to_string())?;
         if path.extension().is_some_and(|ext| ext == "pldb") {
-            let steps = Database::list_snapshots(&path)?
-                .into_iter()
-                .map(|(id, info)| Step {
-                    id: id.0,
-                    label: format!("Snapshot {} · {} ops", id.0, info.ops),
-                    lines: info.lines,
-                    profiled: false,
-                    digest: String::new(),
-                })
-                .collect::<Vec<_>>();
+            let artifact = Artifact::open(&path)?.map(Arc::new);
+            let mut steps = Vec::new();
+            let mut name = filename(&path);
+            let mut target = "Read only".to_owned();
+            if let Some(artifact) = &artifact {
+                let c = &artifact.compilation;
+                name = c.name.clone();
+                target = c.target.clone();
+                // Keep adjacent comparisons within the same pipeline. The
+                // manifest preserves the compiler's interleaved execution order.
+                for side in [Side::Host, Side::Device] {
+                    for pass in c.passes.iter().filter(|pass| pass.side == side) {
+                        steps.push(Step {
+                            label: pass.name.clone(),
+                            id: pass.snapshot,
+                            lines: artifact.summary(SnapshotId(pass.snapshot))?.lines,
+                            profiled: false,
+                            digest: pass.sha256.clone(),
+                        });
+                    }
+                }
+                if let Some(device) = &c.device {
+                    steps.push(Step {
+                        label: format!("PTX · {}", device.architecture),
+                        id: device.ptx,
+                        lines: artifact.summary(SnapshotId(device.ptx))?.lines,
+                        profiled: false,
+                        digest: device.sha256.clone(),
+                    });
+                }
+            } else {
+                steps.extend(
+                    Database::list_snapshots(&path)?
+                        .into_iter()
+                        .map(|(id, info)| Step {
+                            id: id.0,
+                            label: format!("Snapshot {} · {} ops", id.0, info.ops),
+                            lines: info.lines,
+                            profiled: false,
+                            digest: String::new(),
+                        }),
+                );
+            }
             ensure!(!steps.is_empty(), "No snapshots in this database");
             return Ok(Build {
-                name: filename(&path),
+                name,
+                artifact,
                 source: path,
                 steps,
                 dir: None,
@@ -283,7 +387,7 @@ impl Library {
                 metric: String::new(),
                 legacy: Default::default(),
                 measured: None,
-                target: "Read only".into(),
+                target,
             });
         }
         let mut input = File::open(&path)?;
@@ -297,6 +401,7 @@ impl Library {
         input.rewind()?;
         let tmp = tempfile::tempdir_in(&self.root)?;
         let mut build = Build {
+            artifact: None,
             name: filename(&path),
             source: path.clone(),
             target: String::new(),
@@ -400,7 +505,9 @@ impl Library {
 
     pub fn snapshot(&self, build: &Build, n: usize) -> Result<Snapshot> {
         let id = SnapshotId(build.steps[n].id);
-        if build.dir.is_some() {
+        if let Some(artifact) = &build.artifact {
+            artifact.snapshot(id)
+        } else if build.dir.is_some() {
             self.db.snapshot(id)
         } else {
             Snapshot::open(&build.source, id)
@@ -418,6 +525,34 @@ impl Library {
 }
 
 impl Build {
+    pub fn host_len(&self) -> usize {
+        self.artifact.as_ref().map_or(self.steps.len(), |a| {
+            a.compilation
+                .passes
+                .iter()
+                .filter(|p| p.side == Side::Host)
+                .count()
+        })
+    }
+    pub fn host_last(&self) -> usize {
+        self.host_len().saturating_sub(1)
+    }
+    pub fn ptx_step(&self) -> Option<usize> {
+        self.artifact
+            .as_ref()?
+            .compilation
+            .device
+            .as_ref()
+            .map(|_| self.steps.len() - 1)
+    }
+    pub fn previous_step(&self, step: usize) -> Option<usize> {
+        if step == self.host_len() || Some(step) == self.ptx_step() {
+            None
+        } else {
+            step.checked_sub(1)
+        }
+    }
+
     pub fn run(&self) -> Option<&crate::Run> {
         self.selected_run.and_then(|i| self.runs.get(i))
     }
@@ -429,7 +564,7 @@ impl Build {
             .filter(|r| matches!(r.collector, crate::Collector::Nsight))
             .and_then(|r| r.steps.first().copied())
             .filter(|s| *s < self.steps.len())
-            .unwrap_or(self.steps.len() - 1)
+            .unwrap_or_else(|| self.host_last())
     }
 
     pub fn select_run(&mut self, index: Option<usize>) {

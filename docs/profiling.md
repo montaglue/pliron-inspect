@@ -7,14 +7,14 @@ machine. The [native app](native.md) reads the same library. The
 
 ## Try an existing recording
 
-Use the original compilation trace, the exact ELF executable and the
+Use a compilation artifact or trace, the exact ELF executable and the
 recording. Replace the paths below with the files for one build.
 
 ```sh
 cargo build --release -p pliron-profile
 cargo build -p pliron-inspect-native
 profile=target/release/pliron-profile
-trace=path/to/compilation.crt
+trace=path/to/target/release/pliron/program.pldb
 bin=path/to/program
 
 "$profile" import "$trace" path/to/perf.data --collector perf --binary "$bin"
@@ -39,7 +39,7 @@ later passes. Links show the rule and the estimated cost share for that step.
 
 The desktop **Analysis** tab and `pliron-profile analyze` use the same
 queries. The CLI prints JSON. Both default to the GPU mapping step for
-Nsight Compute and the last pass otherwise.
+Nsight Compute and the final host pass otherwise.
 Pass numbers start at zero and run numbers start at one. Omit `--run` to
 use the selected recording, or pass `--run 0` for the compilation alone.
 
@@ -121,8 +121,16 @@ Matching kernel symbols can receive launch counts and durations.
 
 For PTX positions, select the exact `.cubin` that ran, assembled with
 `ptxas --generate-line-info`. The PTX must be available in the report.
-For LLVM origins, add the matching `.ptx.linemap.json` emitted with
+For Crabbit compilation artifacts the importer checks the stored PTX against
+the cubin, then reads the embedded line map and device `llvm-op-ids` pass.
+For legacy traces, add the matching `.ptx.linemap.json` emitted with
 `CRABBIT_PTX_LINEMAP=1` or `CRABBIT_PROFILE_MAP=1`.
+
+```sh
+"$profile" import program.pldb workload.ncu-rep --collector nsight --binary kernel.cubin
+```
+
+A standalone PTX file also works as a target for source correlation.
 
 ```sh
 "$profile" import kernel.ptx workload.ncu-rep --collector nsight \
@@ -232,6 +240,15 @@ the reported path and refuses to attach it to the replacement.
 
 ## Binding a compilation to machine code
 
+With the experimental Crabbit exporter, open
+`target/<profile>/pliron/<binary>.pldb`. CPU collectors check the selected
+executable against the image SHA-256 stored after linking. The inspector
+loads encoded ranges by sampled symbol, resolves operation IDs in the final
+host pass and follows provenance through earlier host passes. Device passes
+and PTX have separate coordinates. The importer keeps measurements outside
+the artifact and keys them by compilation file digest. A rebuild at the
+same path gets a separate set of runs.
+
 For existing Crabbit traces ending in `aarch64-encode`, the importer
 reconstructs layout including fall-through branches and multiword
 instructions. The executable-to-trace association is user supplied.
@@ -239,7 +256,7 @@ A perf build ID verifies the recording against the executable. Legacy
 trace files, Heaptrack and stat recordings lack a comparable automatic
 proof of the whole association.
 
-For other instruction layouts or an external `.pldb`, supply `--map map.json`.
+For other instruction layouts or a generic snapshot archive, supply `--map map.json`.
 The map names every snapshot in order. SHA-256 digests cover the exact
 compilation file and executable. Use `sha256sum` to obtain them.
 A minimal single-step map looks like this.
@@ -258,8 +275,8 @@ A minimal single-step map looks like this.
 Ranges are half-open byte offsets relative to the function symbol.
 Line and column are one-based positions in the final snapshot. Column is
 optional when the line contains only one operation. `instructions` defaults
-to one. A missing range stays unresolved. The map is an inspector-side
-input for now. Crabbit does not yet publish this manifest automatically.
+to one. A missing range stays unresolved. An explicit map takes precedence over
+embedded ranges after both digest checks.
 
 ## What the backward walk computes
 

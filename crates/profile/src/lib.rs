@@ -239,6 +239,23 @@ impl Library {
         if let Some(expected) = expected_binary {
             ensure!(expected == image.sha, "executable changed during capture");
         }
+        if let Some(a) = &build.artifact {
+            if matches!(import.collector, Collector::Nsight) {
+                ensure!(
+                    a.compilation.device.is_some(),
+                    "this compilation has no device module"
+                );
+            } else {
+                ensure!(
+                    build.host_len() > 0,
+                    "this compilation has no host pipeline"
+                );
+                ensure!(
+                    a.compilation.images.iter().any(|i| i.sha256 == image.sha),
+                    "executable SHA-256 does not match the compilation artifact"
+                );
+            }
+        }
         let root = &build.runs_dir;
         fs::create_dir_all(root)?;
         let tmp = tempfile::Builder::new()
@@ -278,7 +295,7 @@ impl Library {
             None
         };
         if matches!(import.collector, Collector::Ebpf | Collector::Heaptrack) {
-            let final_ir = self.snapshot(build, build.steps.len() - 1)?;
+            let final_ir = self.snapshot(build, build.host_last())?;
             // A library helper may be present in the linked binary but absent
             // from the compiled module. Walk up the stack to the first IR frame.
             let names = ir::symbols(&final_ir, &image)?;
@@ -365,7 +382,7 @@ impl Library {
             [],
             |r| r.get::<_, bool>(0),
         )? {
-            run.timeline = Some(build.steps.len() - 1);
+            run.timeline = Some(build.host_last());
         }
         drop(db);
         let name = format!(

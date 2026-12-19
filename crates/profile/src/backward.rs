@@ -13,7 +13,7 @@ pub(super) fn analyze(
     map: Option<&CodeMap>,
     run: &mut Run,
 ) -> Result<()> {
-    let last = build.steps.len() - 1;
+    let last = build.host_last();
     let label = |n: usize| map.map_or(build.steps[n].label.as_str(), |m| m.steps[n].as_str());
     let names: HashSet<String> = db
         .prepare("SELECT DISTINCT symbol FROM site")?
@@ -24,7 +24,15 @@ pub(super) fn analyze(
     }
     let mut output = ir::read(&lib.snapshot(build, last)?, &names)?;
     for (name, f) in &mut output {
-        attach(db, name, f, map, label(last), run)?;
+        attach(
+            db,
+            name,
+            f,
+            map,
+            build.artifact.as_deref(),
+            label(last),
+            run,
+        )?;
     }
     output.retain(|_, f| f.ops.iter().any(|o| !o.cost.is_empty()));
     for n in (0..=last).rev() {
@@ -77,6 +85,7 @@ fn attach(
     name: &str,
     f: &mut Function,
     map: Option<&CodeMap>,
+    artifact: Option<&pliron_db::artifact::Artifact>,
     label: &str,
     run: &mut Run,
 ) -> Result<()> {
@@ -112,6 +121,31 @@ fn attach(
         for (&start, &(end, _)) in &layout {
             ensure!(start >= previous, "overlapping byte ranges");
             previous = end;
+        }
+    } else if let Some(artifact) = artifact {
+        // Resolve embedded ranges by node ID in linear time, even when
+        // several printed operations share the same line.
+        let mut nodes = HashMap::new();
+        for (block, (_, ops)) in f.blocks.iter().enumerate() {
+            for i in ops.clone() {
+                if let Some(id) = f.ops[i].node {
+                    nodes.insert(id, (i, block));
+                }
+            }
+        }
+        let mut end = 0;
+        for r in artifact.ranges(name)? {
+            let &(i, block) = nodes
+                .get(&r.op)
+                .context("machine range outside indexed function")?;
+            let op = &f.ops[i];
+            ensure!(
+                op.line == r.line && op.col == r.column && r.start >= end && r.end > r.start,
+                "invalid machine range for {name}"
+            );
+            layout.insert(r.start, (r.end, i));
+            instructions[block] += u64::from(r.instructions);
+            end = r.end;
         }
     } else if label == "aarch64-encode" {
         let mut offset = 0;

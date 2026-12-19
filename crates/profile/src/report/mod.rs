@@ -163,7 +163,7 @@ impl Library {
             (1..=100).contains(&limit),
             "report limit must be between 1 and 100"
         );
-        let before = step.checked_sub(1);
+        let before = build.previous_step(step);
         let previous = before.map(|n| self.snapshot(build, n)).transpose()?;
         let current = self.snapshot(build, step)?;
         let structure = Structure::compare(previous.as_ref(), &current, limit)?;

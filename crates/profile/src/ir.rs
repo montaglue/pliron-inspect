@@ -10,6 +10,7 @@ pub type Functions = HashMap<String, Function>;
 
 #[derive(Default)]
 pub struct Op {
+    pub node: Option<u32>,
     pub name: String,
     pub line: u32,
     pub col: u32,
@@ -198,6 +199,7 @@ pub fn read(snapshot: &Snapshot, names: &HashSet<String>) -> Result<Functions> {
                         let pos = info.pos.context("operation missing source position")?;
                         let line = snapshot.line(pos.line)?;
                         let mut op = Op::new(&info.opid, pos.line, pos.column, &line);
+                        op.node = Some(id);
                         for attr in info.attrs {
                             if !attr.truncated {
                                 op.attributes(&attr.text);

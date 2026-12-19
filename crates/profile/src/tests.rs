@@ -410,3 +410,150 @@ llvm.func @work:
     }
     Ok(())
 }
+
+#[test]
+fn cargo_artifact_keeps_host_device_and_recordings_separate() -> Result<()> {
+    use pliron_db::{
+        artifact::{Compilation, Device, Image as Binary, MachineRange, Pass, Side},
+        model::{BlockInfo, Model, OpInfo, Pos, RegionInfo},
+    };
+    let tmp = tempdir()?;
+    let root = tmp.path();
+    let dir = root.join("target/test-triple/release/pliron");
+    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(root.join(".crabbit-traces"))?;
+    fs::write(root.join(".crabbit-traces/legacy.plir"), "legacy")?;
+    let path = dir.join("app.pldb");
+    let write_build = |id: &str| -> Result<()> {
+        let stage = dir.join("temporary");
+        let db = pliron_db::Database::open(&stage)?;
+        let text = b"demo.func @work\n  demo.add";
+        let model = Model {
+            ops: vec![
+                OpInfo {
+                    opid: "demo.func".into(),
+                    symbol: Some("work".into()),
+                    pos: Some(Pos { line: 1, column: 1 }),
+                    regions: vec![0],
+                    ..Default::default()
+                },
+                OpInfo {
+                    opid: "demo.add".into(),
+                    parent_block: Some(0),
+                    pos: Some(Pos { line: 2, column: 3 }),
+                    ..Default::default()
+                },
+            ],
+            regions: vec![RegionInfo {
+                parent_op: 0,
+                blocks: vec![0],
+            }],
+            blocks: vec![BlockInfo {
+                ops: vec![1],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let snapshot = db.import_model(&text[..], &model)?.0;
+        let ptx = db.import_source(&b"ptx"[..])?.0;
+        let pass = |side, name: &str| Pass {
+            side,
+            name: name.into(),
+            snapshot,
+            sha256: format!("{:x}", Sha256::digest(text)),
+        };
+        let c = Compilation {
+            id: id.into(),
+            name: "demo".into(),
+            target: "test-triple".into(),
+            compiler: "test".into(),
+            configuration: Default::default(),
+            passes: vec![
+                pass(Side::Device, "initial"),
+                pass(Side::Host, "encode"),
+                pass(Side::Device, "llvm-op-ids"),
+            ],
+            images: vec![Binary {
+                name: "app".into(),
+                kind: "Executable".into(),
+                sha256: "a".repeat(64),
+            }],
+            device: Some(Device {
+                architecture: "sm_80".into(),
+                entries: vec!["work".into()],
+                ptx,
+                sha256: format!("{:x}", Sha256::digest(b"ptx")),
+            }),
+        };
+        db.finish_compilation(
+            &c,
+            &BTreeMap::from([(
+                "work".into(),
+                vec![MachineRange {
+                    start: 5,
+                    end: 12,
+                    instructions: 1,
+                    line: 2,
+                    column: 3,
+                    op: 1,
+                }],
+            )]),
+            Some(b"{}"),
+        )?;
+        drop(db);
+        fs::rename(stage, &path)?;
+        Ok(())
+    };
+    write_build("first")?;
+    let mut lib = Library::open(root.join("library"))?;
+    lib.discover(root)?;
+    assert_eq!(lib.versions.len(), 2);
+    assert!(lib.versions.iter().any(|v| v.source == path));
+    let build = lib.load(&path)?;
+    assert_eq!(build.steps.len(), 4);
+    assert_eq!(build.steps[0].label, "encode");
+    assert_eq!(build.analysis_step(), 0);
+    assert_eq!(build.previous_step(1), None);
+    assert_eq!(build.previous_step(2), Some(1));
+    assert_eq!(build.previous_step(3), None);
+    let db = database()?;
+    let img = test_image();
+    let mut writer = writer(&db, &img);
+    let site = Some(writer.site("work", Some(9))?);
+    writer.event(Event {
+        site,
+        kind: "cycles",
+        value: 23,
+        ..Default::default()
+    })?;
+    let mut result = run(Collector::Perf);
+    backward::analyze(&lib, &build, &db, None, &mut result)?;
+    assert_eq!(result.steps, [0]);
+    assert_eq!(
+        db.query_row(
+            "SELECT value FROM cost WHERE step=0 AND line=2 AND col=3",
+            [],
+            |r| r.get::<_, f64>(0)
+        )?,
+        23.
+    );
+    let binary = std::env::current_exe()?;
+    let err = lib
+        .attach(
+            &build,
+            Import {
+                binary: &binary,
+                recording: &path,
+                map: None,
+                collector: Collector::Stat,
+            },
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("SHA-256"));
+    write_build("second")?;
+    let second = lib.load(&path)?;
+    assert_ne!(second.runs_dir, build.runs_dir);
+    assert_eq!(build.artifact.as_ref().unwrap().compilation.id, "first");
+    assert_eq!(second.artifact.as_ref().unwrap().compilation.id, "second");
+    Ok(())
+}

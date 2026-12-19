@@ -199,10 +199,15 @@ pub(super) fn bind(
         .prepare("SELECT DISTINCT kernel FROM gpu_launch")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<HashSet<String>>>()?;
-    let map: Option<HashMap<String, Entry>> = map
+    let mut map: Option<HashMap<String, Entry>> = map
         .map(|p| -> Result<_> { Ok(serde_json::from_reader(BufReader::new(File::open(p)?))?) })
         .transpose()?;
-    let numbered = build.steps.iter().position(|s| s.label == "llvm-op-ids");
+    let start = if build.artifact.is_some() {
+        build.host_len()
+    } else {
+        0
+    };
+    let numbered = (start..build.steps.len()).find(|&i| build.steps[i].label == "llvm-op-ids");
     let step = numbered.unwrap_or(build.steps.len() - 1);
     let snapshot = lib.snapshot(build, step)?;
     let mut layout = Layout::new();
@@ -216,6 +221,18 @@ pub(super) fn bind(
         if let Some(section) = obj.section_by_name(".nv_debug_ptx_txt") {
             let text = std::str::from_utf8(section.data()?)?;
             let ptx: Vec<_> = text.split_terminator('\0').map(str::trim).collect();
+            if let Some(step) = build.ptx_step() {
+                ensure!(
+                    direct_ptx(&lib.snapshot(build, step)?, &ptx)?,
+                    "compilation PTX differs from the recorded cubin"
+                );
+                if map.is_none()
+                    && numbered.is_some()
+                    && let Some(bytes) = build.artifact.as_ref().unwrap().ptx_map()?
+                {
+                    map = Some(serde_json::from_slice(&bytes)?);
+                }
+            }
             let exported = page(report, &["--page", "source", "--print-source", "ptx"])?;
             verify_ptx(exported, &ptx)?;
             headers = entries(&ptx);
