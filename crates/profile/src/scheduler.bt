@@ -1,0 +1,29 @@
+// v1 records. Print the stack in the same printf as the event header.
+tracepoint:sched:sched_switch
+/pid == cpid/
+{
+    @off[tid] = 1;
+    printf("out %llu %d %d %d %s\n.\n", nsecs, pid, tid, args->prev_state, ustack(perf, 24));
+}
+tracepoint:sched:sched_wakeup
+/@off[args->pid]/
+{
+    printf("wake %llu %d %d 0\n.\n", nsecs, cpid, args->pid);
+}
+tracepoint:sched:sched_switch
+/@off[args->next_pid]/
+{
+    printf("in %llu %d %d 0\n.\n", nsecs, cpid, args->next_pid);
+    delete(@off[args->next_pid]);
+}
+tracepoint:raw_syscalls:sys_enter
+/pid == cpid/
+{
+    printf("enter %llu %d %d %d %s\n.\n", nsecs, pid, tid, args->id, ustack(perf, 24));
+}
+tracepoint:raw_syscalls:sys_exit
+/pid == cpid/
+{
+    printf("exit %llu %d %d %d\n.\n", nsecs, pid, tid, args->id);
+}
+END { clear(@off); }

@@ -1,0 +1,27 @@
+[package]
+name = "pliron-profile"
+description = "Linux recording import and backward attribution over immutable pliron snapshots"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pliron-db = { path = "../pliron-db" }
+pliron-inspect-protocol.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+dirs = "6"
+tempfile = "3"
+rusqlite = { version = "0.37", features = ["bundled"] }
+linux-perf-data = "0.13"
+object = { version = "0.39", default-features = false, features = ["read", "std"] }
+flate2 = "1"
+zstd = "0.13"
+csv = "1.3"
+
+[dev-dependencies]
+byteorder = "1"

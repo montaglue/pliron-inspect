@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+# Keep headless builds independent of desktop platform libraries.
+default-members = ["crates/inspect", "crates/protocol", "crates/pliron-db", "crates/profile"]
 
 [workspace.package]
 version = "0.1.0"
