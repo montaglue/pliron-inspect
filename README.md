@@ -5,6 +5,26 @@ shows what each pass of a compilation did to the IR — as text, as a diff, as a
 and as an operation tree — with hover, definitions, references and diagnostics from your own
 dialects.
 
+## Experimental desktop app
+
+The [native inspector](docs/native.md) opens Crabbit traces, textual IR and
+[pliron-db](docs/pliron-db.md) archives in a GPUI window. It keeps a local
+library of snapshots and profiles. See the [design](docs/design.md) for the
+storage model and the remaining work. The [profiling guide](docs/profiling.md)
+covers perf, eBPF, Heaptrack, [Nsight Compute](docs/profiling.md#nsight-compute)
+and backward attribution through compiler passes.
+Open **Analysis** to compare passes, check event coverage and jump from
+estimated costs to the IR. The same [report](docs/profiling.md#analysis-report)
+is available as JSON with `pliron-profile analyze path/to/compilation.crt`.
+
+```sh
+cargo build -p pliron-inspect-native
+target/debug/pliron-inspect-native --dialects ../crabbit ../crabbit
+```
+
+See [desktop setup and controls](docs/native.md) for dependencies, keyboard
+shortcuts and memory limits. The following sections describe the web client.
+
 ## How it fits together
 
 - **Two folders**, chosen on the start page. The *dialects folder* is the cargo workspace whose
